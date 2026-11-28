@@ -3,10 +3,14 @@ import { Link, useSearchParams } from "react-router-dom";
 import api from "../api/axios";
 import Navbar from "../components/Navbar";
 import CreatePostModal from "../components/CreatePostModal";
+import SharePostModal from "../components/SharePostModal";
+import shareIcon from "../assets/shareImage.png";
 
 function timeSince(dateString) {
   if (!dateString) return "just now";
-  const seconds = Math.floor((Date.now() - new Date(dateString).getTime()) / 1000);
+  const seconds = Math.floor(
+    (Date.now() - new Date(dateString).getTime()) / 1000,
+  );
   if (seconds < 60) return "just now";
 
   const units = [
@@ -38,7 +42,7 @@ function CommentItem({ comment, postId, currentUser, onReplyAdded }) {
       setPostingReply(true);
       const res = await api.post(
         `/accounts/posts/${postId}/comments/${comment.id}/replies/`,
-        { comment_text: replyText.trim() }
+        { comment_text: replyText.trim() },
       );
       if (res.data?.status === "success" && res.data?.data) {
         onReplyAdded(comment.id, res.data.data);
@@ -60,14 +64,21 @@ function CommentItem({ comment, postId, currentUser, onReplyAdded }) {
         <img
           src={comment.profileimg || "/media/blank-profile-picture.png"}
           alt={comment.username}
-          onError={(e) => { e.target.onerror = null; e.target.src = "/media/blank-profile-picture.png"; }}
+          onError={(e) => {
+            e.target.onerror = null;
+            e.target.src = "/media/blank-profile-picture.png";
+          }}
           className="w-7 h-7 rounded-full object-cover flex-shrink-0 border border-slate-800"
         />
         <div className="flex-1">
           <div className="bg-slate-950/70 border border-slate-800 rounded-xl px-3 py-2">
             <div className="flex items-center justify-between mb-0.5">
-              <span className="font-semibold text-teal-300">@{comment.username}</span>
-              <span className="text-[10px] text-gray-500">{timeSince(comment.created_at)}</span>
+              <span className="font-semibold text-teal-300">
+                @{comment.username}
+              </span>
+              <span className="text-[10px] text-gray-500">
+                {timeSince(comment.created_at)}
+              </span>
             </div>
             <p className="text-gray-200">{comment.text}</p>
           </div>
@@ -84,7 +95,8 @@ function CommentItem({ comment, postId, currentUser, onReplyAdded }) {
                 onClick={() => setShowReplies((v) => !v)}
                 className="text-[11px] text-gray-400 hover:text-gray-200 transition"
               >
-                {showReplies ? "Hide" : `View`} {replies.length} {replies.length === 1 ? "reply" : "replies"}
+                {showReplies ? "Hide" : `View`} {replies.length}{" "}
+                {replies.length === 1 ? "reply" : "replies"}
               </button>
             )}
           </div>
@@ -93,7 +105,10 @@ function CommentItem({ comment, postId, currentUser, onReplyAdded }) {
 
       {/* Reply Input */}
       {showReplyInput && (
-        <form onSubmit={handleAddReply} className="flex items-center space-x-2 pl-9 mt-1">
+        <form
+          onSubmit={handleAddReply}
+          className="flex items-center space-x-2 pl-9 mt-1"
+        >
           <input
             type="text"
             value={replyText}
@@ -120,13 +135,20 @@ function CommentItem({ comment, postId, currentUser, onReplyAdded }) {
               <img
                 src={reply.profileimg || "/media/blank-profile-picture.png"}
                 alt={reply.username}
-                onError={(e) => { e.target.onerror = null; e.target.src = "/media/blank-profile-picture.png"; }}
+                onError={(e) => {
+                  e.target.onerror = null;
+                  e.target.src = "/media/blank-profile-picture.png";
+                }}
                 className="w-6 h-6 rounded-full object-cover flex-shrink-0 border border-slate-800"
               />
               <div className="bg-slate-950/50 border border-slate-800 rounded-xl px-3 py-1.5 flex-1">
                 <div className="flex items-center justify-between mb-0.5">
-                  <span className="font-semibold text-teal-300 text-[11px]">@{reply.username}</span>
-                  <span className="text-[10px] text-gray-500">{timeSince(reply.created_at)}</span>
+                  <span className="font-semibold text-teal-300 text-[11px]">
+                    @{reply.username}
+                  </span>
+                  <span className="text-[10px] text-gray-500">
+                    {timeSince(reply.created_at)}
+                  </span>
                 </div>
                 <p className="text-gray-200 text-[11px]">{reply.text}</p>
               </div>
@@ -138,15 +160,25 @@ function CommentItem({ comment, postId, currentUser, onReplyAdded }) {
   );
 }
 
-function PostCard({ post, currentUser, onLikeToggled, onCommentAdded, onPostDeleted, highlightCommentId }) {
+function PostCard({
+  post,
+  currentUser,
+  onLikeToggled,
+  onCommentAdded,
+  onPostDeleted,
+  highlightCommentId,
+}) {
   const [showComments, setShowComments] = useState(false);
   const [commentText, setCommentText] = useState("");
   const [postingComment, setPostingComment] = useState(false);
   const [liking, setLiking] = useState(false);
   const [localComments, setLocalComments] = useState(post.comments || []);
+  const [showShareModal, setShowShareModal] = useState(false);
 
   // Sync when post prop changes
-  useState(() => { setLocalComments(post.comments || []); }, [post.comments]);
+  useState(() => {
+    setLocalComments(post.comments || []);
+  }, [post.comments]);
 
   // Auto-open comments when navigated from a comment notification
   useEffect(() => {
@@ -155,7 +187,8 @@ function PostCard({ post, currentUser, onLikeToggled, onCommentAdded, onPostDele
     }
   }, [highlightCommentId]);
 
-  const isOwner = currentUser?.username === post.author || currentUser?.id === post.author_id;
+  const isOwner =
+    currentUser?.username === post.author || currentUser?.id === post.author_id;
 
   const handleLike = async () => {
     if (liking) return;
@@ -197,8 +230,10 @@ function PostCard({ post, currentUser, onLikeToggled, onCommentAdded, onPostDele
   const handleReplyAdded = (commentId, newReply) => {
     setLocalComments((prev) =>
       prev.map((c) =>
-        c.id === commentId ? { ...c, replies: [...(c.replies || []), newReply] } : c
-      )
+        c.id === commentId
+          ? { ...c, replies: [...(c.replies || []), newReply] }
+          : c,
+      ),
     );
   };
 
@@ -237,7 +272,9 @@ function PostCard({ post, currentUser, onLikeToggled, onCommentAdded, onPostDele
             >
               @{post.author}
             </Link>
-            <p className="text-xs text-gray-400">{timeSince(post.created_at)}</p>
+            <p className="text-xs text-gray-400">
+              {timeSince(post.created_at)}
+            </p>
           </div>
         </div>
 
@@ -247,8 +284,18 @@ function PostCard({ post, currentUser, onLikeToggled, onCommentAdded, onPostDele
             title="Delete post"
             className="text-gray-500 hover:text-red-400 p-1.5 rounded-lg hover:bg-slate-800 transition"
           >
-            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+            <svg
+              className="w-4 h-4"
+              fill="none"
+              stroke="currentColor"
+              viewBox="0 0 24 24"
+            >
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeWidth="2"
+                d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"
+              />
             </svg>
           </button>
         )}
@@ -288,7 +335,9 @@ function PostCard({ post, currentUser, onLikeToggled, onCommentAdded, onPostDele
           >
             <svg
               className={`w-6 h-6 transition transform active:scale-125 ${
-                post.is_liked ? "text-rose-500 fill-rose-500" : "text-gray-400 group-hover:text-rose-400"
+                post.is_liked
+                  ? "text-rose-500 fill-rose-500"
+                  : "text-gray-400 group-hover:text-rose-400"
               }`}
               viewBox="0 0 24 24"
               stroke="currentColor"
@@ -301,17 +350,23 @@ function PostCard({ post, currentUser, onLikeToggled, onCommentAdded, onPostDele
                 d="M4.318 6.318a4.5 4.5 0 000 6.364L12 20.364l7.682-7.682a4.5 4.5 0 00-6.364-6.364L12 7.636l-1.318-1.318a4.5 4.5 0 00-6.364 0z"
               />
             </svg>
-            <span className={`font-medium ${post.is_liked ? "text-rose-400" : "text-gray-400"}`}>
+            <span
+              className={`font-medium ${post.is_liked ? "text-rose-400" : "text-gray-400"}`}
+            >
               {post.likes_count || 0}
             </span>
           </button>
-
           {/* Comment Toggle */}
           <button
             onClick={() => setShowComments(!showComments)}
             className="flex items-center space-x-2 text-sm text-gray-400 hover:text-teal-400 group focus:outline-none transition"
           >
-            <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <svg
+              className="w-6 h-6"
+              fill="none"
+              stroke="currentColor"
+              viewBox="0 0 24 24"
+            >
               <path
                 strokeLinecap="round"
                 strokeLinejoin="round"
@@ -321,6 +376,18 @@ function PostCard({ post, currentUser, onLikeToggled, onCommentAdded, onPostDele
             </svg>
             <span className="font-medium">{comments.length}</span>
           </button>
+          {/* Share Button */}
+          <button
+            onClick={() => setShowShareModal(true)}
+            className="flex items-center space-x-2 text-sm text-white hover:text-pink-500 group-hover:scale-110 focus:outline-none transition"
+            title="Share post"
+          >
+            <img
+              src={shareIcon}
+              alt="Share"
+              className="w-5 h-5 object-contain"
+            />
+          </button>
         </div>
 
         {/* Comment Drawer */}
@@ -329,7 +396,9 @@ function PostCard({ post, currentUser, onLikeToggled, onCommentAdded, onPostDele
             {/* Comments List */}
             <div className="max-h-72 overflow-y-auto space-y-3 pr-2">
               {comments.length === 0 ? (
-                <p className="text-xs text-gray-500 py-2">No comments yet. Be the first!</p>
+                <p className="text-xs text-gray-500 py-2">
+                  No comments yet. Be the first!
+                </p>
               ) : (
                 comments.map((comment) => (
                   <CommentItem
@@ -344,7 +413,10 @@ function PostCard({ post, currentUser, onLikeToggled, onCommentAdded, onPostDele
             </div>
 
             {/* Comment Form */}
-            <form onSubmit={handleAddComment} className="flex items-center space-x-2 pt-2">
+            <form
+              onSubmit={handleAddComment}
+              className="flex items-center space-x-2 pt-2"
+            >
               <input
                 type="text"
                 value={commentText}
@@ -363,6 +435,11 @@ function PostCard({ post, currentUser, onLikeToggled, onCommentAdded, onPostDele
           </div>
         )}
       </div>
+
+      {/* Share Post Modal */}
+      {showShareModal && (
+        <SharePostModal post={post} onClose={() => setShowShareModal(false)} />
+      )}
     </div>
   );
 }
@@ -372,11 +449,16 @@ function Home() {
   const [suggestions, setSuggestions] = useState([]);
   const [currentUser, setCurrentUser] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [suggestionsRefreshing, setSuggestionsRefreshing] = useState(false);
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [inlineCaption, setInlineCaption] = useState("");
   const [searchParams] = useSearchParams();
-  const highlightPostId = searchParams.get("highlightPost") ? parseInt(searchParams.get("highlightPost")) : null;
-  const highlightCommentId = searchParams.get("highlightComment") ? parseInt(searchParams.get("highlightComment")) : null;
+  const highlightPostId = searchParams.get("highlightPost")
+    ? parseInt(searchParams.get("highlightPost"))
+    : null;
+  const highlightCommentId = searchParams.get("highlightComment")
+    ? parseInt(searchParams.get("highlightComment"))
+    : null;
   const [highlightedPostId, setHighlightedPostId] = useState(null);
   const postRefs = useRef({});
 
@@ -405,6 +487,20 @@ function Home() {
     }
   };
 
+  const loadSuggestions = async () => {
+    try {
+      setSuggestionsRefreshing(true);
+      const res = await api.get("/accounts/suggestions/");
+      if (res.data?.data) {
+        setSuggestions(res.data.data);
+      }
+    } catch (err) {
+      console.error("Failed to refresh suggestions:", err?.response?.data || err);
+    } finally {
+      setSuggestionsRefreshing(false);
+    }
+  };
+
   useEffect(() => {
     loadData();
   }, []);
@@ -420,7 +516,10 @@ function Home() {
       }
     }, 400);
     const clearTimer = setTimeout(() => setHighlightedPostId(null), 3500);
-    return () => { clearTimeout(timer); clearTimeout(clearTimer); };
+    return () => {
+      clearTimeout(timer);
+      clearTimeout(clearTimer);
+    };
   }, [highlightPostId, loading]);
 
   const handleLikeToggled = (postId, data) => {
@@ -428,8 +527,8 @@ function Home() {
       prev.map((p) =>
         p.id === postId
           ? { ...p, is_liked: data.is_liked, likes_count: data.no_of_likes }
-          : p
-      )
+          : p,
+      ),
     );
   };
 
@@ -437,9 +536,15 @@ function Home() {
     setPosts((prev) =>
       prev.map((p) =>
         p.id === postId
-          ? { ...p, comments: [...(p.comments || []), { ...newComment, replies: newComment.replies || [] }] }
-          : p
-      )
+          ? {
+              ...p,
+              comments: [
+                ...(p.comments || []),
+                { ...newComment, replies: newComment.replies || [] },
+              ],
+            }
+          : p,
+      ),
     );
   };
 
@@ -450,11 +555,13 @@ function Home() {
           ? {
               ...p,
               comments: (p.comments || []).map((c) =>
-                c.id === commentId ? { ...c, replies: [...(c.replies || []), newReply] } : c
+                c.id === commentId
+                  ? { ...c, replies: [...(c.replies || []), newReply] }
+                  : c,
               ),
             }
-          : p
-      )
+          : p,
+      ),
     );
   };
 
@@ -471,7 +578,7 @@ function Home() {
       const res = await api.post("/accounts/follow/", { user_id: userId });
       if (res.status === 200 || res.status === 201) {
         setSuggestions((prev) =>
-          prev.map((u) => (u.id === userId ? { ...u, is_requested: true } : u))
+          prev.map((u) => (u.id === userId ? { ...u, is_requested: true } : u)),
         );
         setTimeout(() => {
           setSuggestions((prev) => prev.filter((u) => u.id !== userId));
@@ -489,7 +596,10 @@ function Home() {
 
   return (
     <div className="bg-slate-950 min-h-screen text-slate-100 font-sans">
-      <Navbar onOpenCreatePost={() => setIsCreateModalOpen(true)} currentUser={currentUser} />
+      <Navbar
+        onOpenCreatePost={() => setIsCreateModalOpen(true)}
+        currentUser={currentUser}
+      />
 
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
@@ -499,7 +609,10 @@ function Home() {
             <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 shadow-lg">
               <div className="flex items-center space-x-3">
                 <img
-                  src={currentUser?.profileimg || "/media/blank-profile-picture.png"}
+                  src={
+                    currentUser?.profileimg ||
+                    "/media/blank-profile-picture.png"
+                  }
                   alt="avatar"
                   onError={(e) => {
                     e.target.onerror = null;
@@ -518,8 +631,18 @@ function Home() {
                   className="bg-gradient-to-r from-teal-500 to-emerald-600 hover:from-teal-600 hover:to-emerald-700 text-white p-2.5 rounded-xl transition shadow-md shadow-teal-500/10"
                   title="Attach Photo / Create Post"
                 >
-                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 4v16m8-8H4" />
+                  <svg
+                    className="w-5 h-5"
+                    fill="none"
+                    stroke="currentColor"
+                    viewBox="0 0 24 24"
+                  >
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeWidth="2"
+                      d="M12 4v16m8-8H4"
+                    />
                   </svg>
                 </button>
               </div>
@@ -534,14 +657,27 @@ function Home() {
             ) : posts.length === 0 ? (
               <div className="bg-slate-900/60 border border-slate-800/80 rounded-2xl p-12 text-center space-y-4">
                 <div className="w-16 h-16 bg-slate-800 text-teal-400 rounded-full flex items-center justify-center mx-auto">
-                  <svg className="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10" />
+                  <svg
+                    className="w-8 h-8"
+                    fill="none"
+                    stroke="currentColor"
+                    viewBox="0 0 24 24"
+                  >
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeWidth="1.5"
+                      d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"
+                    />
                   </svg>
                 </div>
                 <div>
-                  <h3 className="text-lg font-bold text-white">Your Feed is Quiet</h3>
+                  <h3 className="text-lg font-bold text-white">
+                    Your Feed is Quiet
+                  </h3>
                   <p className="text-sm text-gray-400 mt-1 max-w-sm mx-auto">
-                    Create your first post or follow some friends on the right to see what everyone is up to!
+                    Create your first post or follow some friends on the right
+                    to see what everyone is up to!
                   </p>
                 </div>
                 <button
@@ -555,8 +691,14 @@ function Home() {
               posts.map((post) => (
                 <div
                   key={post.id}
-                  ref={(el) => { postRefs.current[post.id] = el; }}
-                  className={highlightedPostId === post.id ? "ring-2 ring-teal-400 rounded-2xl transition-all duration-500" : ""}
+                  ref={(el) => {
+                    postRefs.current[post.id] = el;
+                  }}
+                  className={
+                    highlightedPostId === post.id
+                      ? "ring-2 ring-teal-400 rounded-2xl transition-all duration-500"
+                      : ""
+                  }
                 >
                   <PostCard
                     post={post}
@@ -564,7 +706,9 @@ function Home() {
                     onLikeToggled={handleLikeToggled}
                     onCommentAdded={handleCommentAdded}
                     onPostDeleted={handlePostDeleted}
-                    highlightCommentId={highlightedPostId === post.id ? highlightCommentId : null}
+                    highlightCommentId={
+                      highlightedPostId === post.id ? highlightCommentId : null
+                    }
                   />
                 </div>
               ))
@@ -573,27 +717,44 @@ function Home() {
 
           {/* Right Sidebar: Suggestions */}
           <div className="lg:col-span-4 space-y-6">
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-lg sticky top-24">
-              <div className="flex items-center justify-between pb-3 border-b border-slate-800">
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl shadow-lg sticky top-24 flex flex-col" style={{ maxHeight: "calc(100vh - 7rem)" }}>
+              {/* Header — fixed */}
+              <div className="flex items-center justify-between px-5 pt-5 pb-3 border-b border-slate-800 flex-shrink-0">
                 <h3 className="text-sm font-bold text-white uppercase tracking-wider">
                   People to Follow
                 </h3>
                 <button
-                  onClick={loadData}
-                  className="text-xs text-teal-400 hover:text-teal-300 transition"
+                  onClick={loadSuggestions}
+                  disabled={suggestionsRefreshing}
+                  className="flex items-center space-x-1 text-xs text-teal-400 hover:text-teal-300 transition disabled:opacity-60"
                 >
-                  Refresh
+                  {suggestionsRefreshing ? (
+                    <svg className="w-3.5 h-3.5 animate-spin" fill="none" viewBox="0 0 24 24">
+                      <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"/>
+                      <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z"/>
+                    </svg>
+                  ) : (
+                    <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2"
+                        d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                    </svg>
+                  )}
+                  <span>{suggestionsRefreshing ? "Refreshing..." : "Refresh"}</span>
                 </button>
               </div>
 
-              <div className="mt-4 divide-y divide-slate-800/60">
+              {/* Scrollable list — invisible scrollbar */}
+              <div className="flex-1 overflow-y-auto divide-y divide-slate-800/60 px-5 pb-4 [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
                 {suggestions.length === 0 ? (
-                  <p className="text-xs text-gray-500 py-4 text-center">
-                    No suggestions right now. You're connected with everyone!
+                  <p className="text-xs text-gray-500 py-6 text-center">
+                    No suggestions right now. You&apos;re connected with everyone!
                   </p>
                 ) : (
                   suggestions.map((user) => (
-                    <div key={user.id} className="py-3 flex items-center justify-between space-x-3">
+                    <div
+                      key={user.id}
+                      className="py-3 flex items-center justify-between space-x-3"
+                    >
                       <Link
                         to={`/profile/${user.username}`}
                         className="flex items-center space-x-3 min-w-0 group"
@@ -605,13 +766,17 @@ function Home() {
                             e.target.onerror = null;
                             e.target.src = "/media/blank-profile-picture.png";
                           }}
-                          className="w-10 h-10 rounded-full object-cover border border-slate-700 group-hover:border-teal-400 transition"
+                          className="w-10 h-10 rounded-full object-cover border border-slate-700 group-hover:border-teal-400 transition flex-shrink-0"
                         />
                         <div className="truncate">
                           <p className="text-sm font-semibold text-white group-hover:text-teal-400 transition truncate">
                             @{user.username}
                           </p>
-                          {user.bio ? (
+                          {user.mutual_count > 0 ? (
+                            <p className="text-xs text-teal-400/80 truncate">
+                              {user.mutual_count} mutual friend{user.mutual_count !== 1 ? "s" : ""}
+                            </p>
+                          ) : user.bio ? (
                             <p className="text-xs text-gray-400 truncate">{user.bio}</p>
                           ) : (
                             <p className="text-xs text-emerald-400/80">New on DVChat</p>

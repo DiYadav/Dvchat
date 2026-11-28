@@ -1,8 +1,10 @@
 import { useState, useEffect } from "react";
-import { useParams, Link, useNavigate } from "react-router-dom";
+import { useParams, Link, useNavigate, useSearchParams } from "react-router-dom";
 import api from "../api/axios";
 import Navbar from "../components/Navbar";
 import ProfileCamera from "../components/ProfileCamera";
+import SharePostModal from "../components/SharePostModal";
+import shareIcon from "../assets/shareImage.png";
 
 function timeSince(dateString) {
   if (!dateString) return "just now";
@@ -27,6 +29,8 @@ function timeSince(dateString) {
 const Profile = () => {
   const { username } = useParams();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const autoOpenPostId = searchParams.get("post") ? parseInt(searchParams.get("post")) : null;
   const [profile, setProfile] = useState(null);
   const [loading, setLoading] = useState(true);
   const [followLoading, setFollowLoading] = useState(false);
@@ -40,6 +44,9 @@ const Profile = () => {
   const [followListModal, setFollowListModal] = useState(null); // 'followers' | 'following' | null
   const [followListData, setFollowListData] = useState([]);
   const [followListLoading, setFollowListLoading] = useState(false);
+
+  // Share post modal state
+  const [sharePost, setSharePost] = useState(null);
 
   const fetchProfile = async () => {
     try {
@@ -105,6 +112,32 @@ const handleCameraCapture = async (file) => {
   useEffect(() => {
     fetchProfile();
   }, [username]);
+
+  // Auto-open the post modal when navigated from a shared post link (?post=ID)
+  useEffect(() => {
+    if (!autoOpenPostId) return;
+
+    // Try to find in already-loaded posts first
+    if (profile?.posts) {
+      const target = profile.posts.find((p) => p.id === autoOpenPostId);
+      if (target) {
+        setSelectedPost(target);
+        return;
+      }
+    }
+
+    // If not found in list (profile not yet loaded or post not in list),
+    // fetch the individual post from the API
+    const fetchPost = async () => {
+      try {
+        const res = await api.get(`/accounts/posts/${autoOpenPostId}/`);
+        if (res.data?.data) setSelectedPost(res.data.data);
+      } catch (err) {
+        console.error("Could not load shared post:", err);
+      }
+    };
+    fetchPost();
+  }, [autoOpenPostId, profile]);
 
   // Handle Send Follow / Cancel Follow / Unfollow
   const handleFollowToggle = async () => {
@@ -330,7 +363,7 @@ const handleCameraCapture = async (file) => {
               {isSelf && (
                 <button
                   onClick={() => setShowCamera(true)}
-                  className="mt-3 w-full bg-teal-500 hover:bg-teal-600 text-slate-950 font-semibold px-3 py-2 rounded-xl text-sm"
+                  className="mt-3 w-full bg-pink-500 hover:bg-pink-600 text-slate-950 font-semibold px-3 py-2 rounded-xl text-sm"
                 >
                   Take Photo
                 </button>
@@ -782,6 +815,19 @@ const handleCameraCapture = async (file) => {
                 </svg>
                 <span>{selectedPost.comments?.length || 0} comments</span>
               </span>
+
+              {/* Share Button */}
+              <button
+                onClick={() => setSharePost(selectedPost)}
+                className="flex items-center space-x-2 text-sm text-white hover:text-pink-500 group-hover:scale-110 focus:outline-none transition"
+                title="Share post"
+              >
+            <img
+              src={shareIcon}
+              alt="Share"
+              className="w-5 h-5 object-contain"
+            />
+              </button>
             </div>
 
             {/* Comments List */}
@@ -843,6 +889,11 @@ const handleCameraCapture = async (file) => {
             </form>
           </div>
         </div>
+      )}
+
+      {/* Share Post Modal */}
+      {sharePost && (
+        <SharePostModal post={sharePost} onClose={() => setSharePost(null)} />
       )}
     </div>
   );
