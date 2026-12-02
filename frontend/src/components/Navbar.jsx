@@ -103,7 +103,7 @@ const Navbar = ({ onOpenCreatePost, currentUser }) => {
     // Mark as read in background if unread
     if (!notif.is_read) {
       try {
-        await api.post(`/notifications/${notif.id}/mark-read/`);
+        await api.post(`/notifications/${notif.id}/read/`);
         setNotifications((prev) =>
           prev.map((n) => (n.id === notif.id ? { ...n, is_read: true } : n))
         );
@@ -138,15 +138,20 @@ const Navbar = ({ onOpenCreatePost, currentUser }) => {
     try {
       setActionLoadingId(notif.id);
       const res = await api.post(`/accounts/follow/accept/${notif.sender_id}/`);
+      if (!notif.is_read) {
+        setUnreadNotifCount((prev) => Math.max(0, prev - 1));
+      }
       setNotifications((prev) =>
         prev.map((n) =>
           n.id === notif.id
             ? {
                 ...n,
+                is_read: true,
                 is_follow_pending: false,
                 accepted: true,
-                can_follow_back: res.data?.data?.can_follow_back ?? true,
-                text: "accepted your follow invitation.",
+                can_follow_back: res.data?.data?.can_follow_back ?? false,
+                follow_back_status: res.data?.data?.follow_back_status ?? "none",
+                text: "started following you.",
               }
             : n
         )
@@ -163,10 +168,13 @@ const Navbar = ({ onOpenCreatePost, currentUser }) => {
     try {
       setActionLoadingId(notif.id);
       await api.post(`/accounts/follow/decline/${notif.sender_id}/`);
+      if (!notif.is_read) {
+        setUnreadNotifCount((prev) => Math.max(0, prev - 1));
+      }
       setNotifications((prev) =>
         prev.map((n) =>
           n.id === notif.id
-            ? { ...n, is_follow_pending: false, declined: true }
+            ? { ...n, is_read: true, is_follow_pending: false, declined: true }
             : n
         )
       );
@@ -181,11 +189,26 @@ const Navbar = ({ onOpenCreatePost, currentUser }) => {
     e.stopPropagation();
     try {
       setActionLoadingId(notif.id);
-      await api.post("/accounts/follow/", { user_id: notif.sender_id });
+      const res = await api.post("/accounts/follow/", { user_id: notif.sender_id });
+      if (!notif.is_read) {
+        try {
+          await api.post(`/notifications/${notif.id}/read/`);
+          setUnreadNotifCount((prev) => Math.max(0, prev - 1));
+        } catch (readErr) {
+          console.error("Failed to mark notification read:", readErr);
+        }
+      }
+      const newStatus = res.data?.data?.follow_back_status || res.data?.data?.follow_status || "pending";
       setNotifications((prev) =>
         prev.map((n) =>
           n.id === notif.id
-            ? { ...n, can_follow_back: false, followed_back: true }
+            ? {
+                ...n,
+                is_read: true,
+                can_follow_back: false,
+                followed_back: true,
+                follow_back_status: newStatus,
+              }
             : n
         )
       );
@@ -461,21 +484,33 @@ const Navbar = ({ onOpenCreatePost, currentUser }) => {
                                 </>
                               )}
 
-                              {(notif.accepted || (!notif.is_follow_pending && notif.can_follow_back)) && !notif.followed_back && (
-                                <button
-                                  onClick={(e) => handleFollowBack(e, notif)}
-                                  disabled={actionLoadingId === notif.id}
-                                  className="bg-gradient-to-r from-teal-500 to-emerald-600 hover:from-teal-600 hover:to-emerald-700 text-white font-semibold px-3 py-1 rounded-lg text-[11px] transition shadow"
-                                >
-                                  Follow Back
-                                </button>
-                              )}
+                              {!notif.is_follow_pending &&
+                                !notif.declined &&
+                                notif.can_follow_back &&
+                                !notif.followed_back &&
+                                (notif.follow_back_status || "none") === "none" && (
+                                  <button
+                                    onClick={(e) => handleFollowBack(e, notif)}
+                                    disabled={actionLoadingId === notif.id}
+                                    className="bg-gradient-to-r from-teal-500 to-emerald-600 hover:from-teal-600 hover:to-emerald-700 text-white font-semibold px-3 py-1 rounded-lg text-[11px] transition shadow"
+                                  >
+                                    Follow Back
+                                  </button>
+                                )}
 
-                              {notif.followed_back && (
+                              {(notif.followed_back || notif.follow_back_status === "pending") && (
                                 <span className="text-[11px] text-teal-400 font-medium">
-                                  ✓ Followed back
+                                  ✓ Requested
                                 </span>
                               )}
+
+                              {!notif.followed_back &&
+                                notif.follow_back_status === "accepted" &&
+                                notif.text !== "accepted your follow invitation." && (
+                                  <span className="text-[11px] text-emerald-400 font-medium">
+                                    ✓ Following
+                                  </span>
+                                )}
                             </div>
                           )}
                         </div>
