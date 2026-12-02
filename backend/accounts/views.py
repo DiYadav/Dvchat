@@ -33,6 +33,12 @@ try:
 except ImportError:
     Notification = None
 
+try:
+    from chats.models import Conversation, Message
+except ImportError:
+    Conversation = None
+    Message = None
+
 
 class MyProfileAPIView(APIView):
     permission_classes = [IsAuthenticated]
@@ -319,13 +325,16 @@ class FollowAPIView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        if Notification:
+        # Only send notification when a brand-new follow request is created
+        # (not when re-sending or when the record already existed)
+        if created and Notification:
             try:
-                Notification.objects.create(
+                # Avoid duplicate follow notifications from same sender to recipient
+                Notification.objects.get_or_create(
                     recipient=target_user,
                     sender=request.user,
                     notification_type="follow",
-                    text="sent you a follow invitation.",
+                    defaults={"text": "sent you a follow invitation."},
                 )
             except Exception:
                 pass
@@ -360,11 +369,12 @@ class AcceptFollowAPIView(APIView):
 
         if Notification:
             try:
-                Notification.objects.create(
+                # Avoid duplicate "accepted" notifications
+                Notification.objects.get_or_create(
                     recipient=follow.follower,
                     sender=request.user,
                     notification_type="follow",
-                    text="accepted your follow invitation.",
+                    defaults={"text": "accepted your follow invitation."},
                 )
             except Exception:
                 pass
@@ -491,11 +501,53 @@ class SuggestionsAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        following_ids = Follow.objects.filter(follower=request.user).values_list("following_id", flat=True)
-        suggested_users = User.objects.exclude(id__in=following_ids).exclude(id=request.user.id)[:10]
+        # IDs the current user already follows (any status) + own ID
+        exclude_ids = set(
+            Follow.objects.filter(follower=request.user).values_list("following_id", flat=True)
+        )
+        exclude_ids.add(request.user.id)
 
-        serializer = UserCardSerializer(suggested_users, many=True, context={"request": request})
-        return Response({"status": "success", "data": serializer.data}, status=status.HTTP_200_OK)
+        # IDs of users the current user follows (accepted only)
+        my_following_ids = list(
+            Follow.objects.filter(follower=request.user, status="accepted").values_list("following_id", flat=True)
+        )
+
+        result = []
+        seen_ids = set()
+
+        # --- Tier 1: Friends-of-friends ---
+        if my_following_ids:
+            fof_ids = list(
+                Follow.objects.filter(follower_id__in=my_following_ids, status="accepted")
+                              .exclude(following_id__in=exclude_ids)
+                              .values_list("following_id", flat=True)
+                              .distinct()[:20]
+            )
+            if fof_ids:
+                fof_users = User.objects.filter(id__in=fof_ids)
+                for u in fof_users:
+                    if u.id in seen_ids:
+                        continue
+                    seen_ids.add(u.id)
+                    mutual = Follow.objects.filter(
+                        follower_id__in=my_following_ids, following_id=u.id, status="accepted"
+                    ).count()
+                    row = dict(UserCardSerializer(u, context={"request": request}).data)
+                    row["mutual_count"] = mutual
+                    result.append(row)
+                result.sort(key=lambda x: -x.get("mutual_count", 0))
+
+        # --- Tier 2: Recently joined users to fill up to 20 ---
+        if len(result) < 20:
+            remaining = 20 - len(result)
+            skip_ids = exclude_ids | seen_ids
+            recent = User.objects.exclude(id__in=skip_ids).order_by("-date_joined")[:remaining]
+            for u in recent:
+                row = dict(UserCardSerializer(u, context={"request": request}).data)
+                row["mutual_count"] = 0
+                result.append(row)
+
+        return Response({"status": "success", "data": result}, status=status.HTTP_200_OK)
 
 
 class UserSearchAPIView(APIView):
@@ -793,35 +845,126 @@ class CommentReplyAPIView(APIView):
         )
 
 
-# class DeleteAccountAPIView(APIView):
-#     """
-#     DELETE /accounts/delete-account/
-#     Permanently deletes the authenticated user's account and all associated data.
-#     Requires password confirmation via POST body: { "password": "..." }
-#     """
-#     permission_classes = [IsAuthenticated]
+class DeleteAccountAPIView(APIView):
+    """
+    POST /accounts/delete-account/
+    Permanently deletes the authenticated user's account and all associated data.
+    Requires password confirmation: { "password": "..." }
+    """
+    permission_classes = [IsAuthenticated]
 
-#     def post(self, request):
-#         password = request.data.get("password", "")
-#         if not password:
-#             return Response(
-#                 {"status": "error", "message": "Password is required to confirm account deletion."},
-#                 status=status.HTTP_400_BAD_REQUEST,
-#             )
+    def post(self, request):
+        password = request.data.get("password", "")
+        if not password:
+            return Response(
+                {"status": "error", "message": "Password is required to confirm account deletion."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if not request.user.check_password(password):
+            return Response(
+                {"status": "error", "message": "Incorrect password. Please try again."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        user = request.user
+        username = user.username
+        user.delete()
+        return Response(
+            {"status": "success", "message": f"Account @{username} has been permanently deleted."},
+            status=status.HTTP_200_OK,
+        )
 
-#         # Verify password before deleting
-#         if not request.user.check_password(password):
-#             return Response(
-#                 {"status": "error", "message": "Incorrect password. Please try again."},
-#                 status=status.HTTP_400_BAD_REQUEST,
-#             )
 
-#         user = request.user
-#         username = user.username
-#         # Deleting the User cascades to Profile, Follow, Post, Comment, Notification, etc.
-#         user.delete()
+class SharePostAPIView(APIView):
+    """
+    POST /accounts/posts/<post_id>/share/
+    Share a post to one or more friends via chat message.
+    Body: { "user_ids": [1, 2, ...], "note": "optional message" }
+    """
+    permission_classes = [IsAuthenticated]
 
-#         return Response(
-#             {"status": "success", "message": f"Account @{username} has been permanently deleted."},
-#             status=status.HTTP_200_OK,
-#         )
+    def post(self, request, post_id):
+        if not Conversation or not Message:
+            return Response(
+                {"status": "error", "message": "Chat module not available."},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+
+        try:
+            post = Post.objects.get(id=post_id)
+        except Post.DoesNotExist:
+            return Response({"detail": "Post not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        user_ids = request.data.get("user_ids", [])
+        note = request.data.get("note", "").strip()
+
+        if not user_ids:
+            return Response(
+                {"status": "error", "message": "At least one user_id is required."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        # Build the share message text
+        post_url = f"/profile/{post.author.username}?post={post.id}"
+        caption_preview = (post.caption[:80] + "...") if len(post.caption) > 80 else post.caption
+        share_text = f"📤 Shared a post by @{post.author.username}"
+        if caption_preview:
+            share_text += f'\n"{caption_preview}"'
+        if note:
+            share_text += f"\n💬 {note}"
+        share_text += f"\n🔗 [View Post]{post_url}"
+
+        sent_to = []
+        errors = []
+
+        for uid in user_ids:
+            try:
+                target_user = User.objects.get(id=uid)
+                if target_user == request.user:
+                    continue
+
+                # Find or create a conversation
+                conversation = (
+                    Conversation.objects.filter(participants=request.user)
+                    .filter(participants=target_user)
+                    .first()
+                )
+                if not conversation:
+                    conversation = Conversation.objects.create()
+                    conversation.participants.add(request.user, target_user)
+
+                # Send the message
+                Message.objects.create(
+                    conversation=conversation,
+                    sender=request.user,
+                    text=share_text,
+                )
+                conversation.save()
+
+                # Notify the recipient
+                if Notification:
+                    try:
+                        Notification.objects.create(
+                            recipient=target_user,
+                            sender=request.user,
+                            notification_type="message",
+                            text=f"Shared a post with you.",
+                        )
+                    except Exception:
+                        pass
+
+                sent_to.append(target_user.username)
+
+            except User.DoesNotExist:
+                errors.append(f"User {uid} not found.")
+            except Exception as e:
+                errors.append(str(e))
+
+        return Response(
+            {
+                "status": "success",
+                "message": f"Post shared with {len(sent_to)} friend(s).",
+                "sent_to": sent_to,
+                "errors": errors,
+            },
+            status=status.HTTP_200_OK,
+        )

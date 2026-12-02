@@ -2,6 +2,7 @@ from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
+from accounts.models import Follow
 from .models import Notification
 from .serializers import NotificationSerializer
 
@@ -10,6 +11,23 @@ class NotificationListView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
+        # Reconcile any stale follow-invitation notifications with actual Follow state
+        pending_notifs = request.user.notifications.filter(
+            notification_type="follow",
+            text="sent you a follow invitation.",
+        )
+        for notif in pending_notifs:
+            follow_rel = Follow.objects.filter(
+                follower=notif.sender,
+                following=request.user,
+            ).first()
+            if not follow_rel:
+                notif.delete()
+            elif follow_rel.status == "accepted":
+                notif.text = "started following you."
+                notif.is_read = True
+                notif.save(update_fields=["text", "is_read"])
+
         notifications = request.user.notifications.all()[:30]
         unread_count = request.user.notifications.filter(is_read=False).count()
         serializer = NotificationSerializer(notifications, many=True, context={"request": request})

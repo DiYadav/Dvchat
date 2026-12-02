@@ -12,6 +12,7 @@ class NotificationSerializer(serializers.ModelSerializer):
     comment_id = serializers.ReadOnlyField(source="comment.id")
     is_follow_pending = serializers.SerializerMethodField()
     can_follow_back = serializers.SerializerMethodField()
+    follow_back_status = serializers.SerializerMethodField()
 
     class Meta:
         model = Notification
@@ -28,6 +29,7 @@ class NotificationSerializer(serializers.ModelSerializer):
             "created_at",
             "is_follow_pending",
             "can_follow_back",
+            "follow_back_status",
         ]
         read_only_fields = [
             "id",
@@ -40,6 +42,7 @@ class NotificationSerializer(serializers.ModelSerializer):
             "created_at",
             "is_follow_pending",
             "can_follow_back",
+            "follow_back_status",
         ]
 
     def get_sender_profileimg(self, obj):
@@ -49,11 +52,17 @@ class NotificationSerializer(serializers.ModelSerializer):
         return make_absolute_url(request, "/media/blank-profile-picture.png")
 
     def get_is_follow_pending(self, obj):
-        if obj.notification_type == "follow":
+        if obj.notification_type == "follow" and obj.text == "sent you a follow invitation.":
             return Follow.objects.filter(follower=obj.sender, following=obj.recipient, status="pending").exists()
         return False
 
     def get_can_follow_back(self, obj):
-        if obj.notification_type == "follow":
-            return not Follow.objects.filter(follower=obj.recipient, following=obj.sender, status="accepted").exists()
+        if obj.notification_type == "follow" and obj.text != "accepted your follow invitation.":
+            return not Follow.objects.filter(follower=obj.recipient, following=obj.sender).exists()
         return False
+
+    def get_follow_back_status(self, obj):
+        if obj.notification_type == "follow":
+            rel = Follow.objects.filter(follower=obj.recipient, following=obj.sender).first()
+            return rel.status if rel else "none"
+        return "none"
