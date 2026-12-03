@@ -1,6 +1,8 @@
+import os
 from rest_framework import serializers
 from django.contrib.auth.models import User
-from .models import Profile, Follow, Post, PostImage, Comment
+from .models import Profile, Follow, Post, PostImage, Comment, Story
+from users.utils import normalize_phone_number
 
 
 def make_absolute_url(request, path):
@@ -152,6 +154,7 @@ class PostCreateSerializer(serializers.ModelSerializer):
 class MyProfileSerializer(serializers.ModelSerializer):
     username = serializers.CharField(source="user.username", read_only=True)
     email = serializers.EmailField(source="user.email", read_only=True)
+    phone_number = serializers.CharField(required=False, allow_blank=True, allow_null=True, max_length=20)
     profileimg = serializers.ImageField(required=False, allow_null=True)
     profileimg_url = serializers.SerializerMethodField()
     has_face_registered = serializers.SerializerMethodField()
@@ -162,6 +165,7 @@ class MyProfileSerializer(serializers.ModelSerializer):
             "id",
             "username",
             "email",
+            "phone_number",
             "bio",
             "location",
             "profileimg",
@@ -171,6 +175,19 @@ class MyProfileSerializer(serializers.ModelSerializer):
             "is_private",
         ]
         read_only_fields = ["id", "username", "email", "has_face_registered","profileimg_url",]
+
+    def validate_phone_number(self, value):
+        try:
+            normalized = normalize_phone_number(value)
+        except ValueError as e:
+            raise serializers.ValidationError(str(e))
+        if normalized:
+            qs = Profile.objects.filter(phone_number=normalized)
+            if self.instance:
+                qs = qs.exclude(pk=self.instance.pk)
+            if qs.exists():
+                raise serializers.ValidationError("This phone number is already linked to another account.")
+        return normalized
 
     def get_profileimg_url(self, obj):
         request = self.context.get("request")
@@ -292,3 +309,118 @@ class UserCardSerializer(serializers.ModelSerializer):
             follower=request.user, following=obj
         ).exists()
         return they_follow_me and not i_follow_them
+
+
+class StorySerializer(serializers.ModelSerializer):
+    author = serializers.ReadOnlyField(source="author.username")
+    author_id = serializers.ReadOnlyField(source="author.id")
+    author_profileimg = serializers.SerializerMethodField()
+    image = serializers.SerializerMethodField()
+    audio = serializers.SerializerMethodField()
+    is_viewed = serializers.SerializerMethodField()
+    viewers_count = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Story
+        fields = [
+            "id",
+            "author_id",
+            "author",
+            "author_profileimg",
+            "image",
+            "audio",
+            "audio_name",
+            "audio_start",
+            "audio_duration",
+            "text",
+            "gradient_id",
+            "is_viewed",
+            "viewers_count",
+            "created_at",
+            "expires_at",
+        ]
+        read_only_fields = fields
+
+    def get_author_profileimg(self, obj):
+        request = self.context.get("request")
+        if hasattr(obj.author, "profile") and obj.author.profile.profileimg:
+            return make_absolute_url(request, obj.author.profile.profileimg.url)
+        return make_absolute_url(request, "/media/blank-profile-picture.png")
+
+    def get_image(self, obj):
+        request = self.context.get("request")
+        if obj.image:
+            return make_absolute_url(request, obj.image.url)
+        return None
+
+    def get_audio(self, obj):
+        request = self.context.get("request")
+        if obj.audio:
+            return make_absolute_url(request, obj.audio.url)
+        return None
+
+    def get_is_viewed(self, obj):
+        request = self.context.get("request")
+        if request and request.user.is_authenticated:
+            return obj.viewers.filter(id=request.user.id).exists()
+        return False
+
+    def get_viewers_count(self, obj):
+        return obj.viewers.exclude(id=obj.author_id).count()
+
+
+class StoryCreateSerializer(serializers.ModelSerializer):
+    ALLOWED_AUDIO_EXTENSIONS = {".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac", ".webm", ".opus"}
+    MAX_AUDIO_DURATION = 35.0
+    MAX_AUDIO_SIZE_BYTES = 20 * 1024 * 1024  # 20 MB
+
+    text = serializers.CharField(required=False, allow_blank=True, default="", max_length=200)
+    image = serializers.ImageField(required=False, allow_null=True)
+    audio = serializers.FileField(required=False, allow_null=True)
+    audio_name = serializers.CharField(required=False, allow_blank=True, default="", max_length=120)
+    audio_start = serializers.FloatField(required=False, default=0.0, min_value=0.0)
+    audio_duration = serializers.FloatField(required=False, default=35.0, min_value=1.0, max_value=35.0)
+    gradient_id = serializers.CharField(required=False, allow_blank=True, default="teal-emerald", max_length=40)
+
+    class Meta:
+        model = Story
+        fields = ["image", "audio", "audio_name", "audio_start", "audio_duration", "text", "gradient_id"]
+
+    def validate_audio(self, file):
+        if not file:
+            return file
+        ext = os.path.splitext(file.name)[1].lower()
+        content_type = getattr(file, "content_type", "") or ""
+        if ext not in self.ALLOWED_AUDIO_EXTENSIONS and not content_type.startswith("audio/"):
+            raise serializers.ValidationError("Unsupported audio file format. Use MP3, WAV, M4A, AAC, OGG, or FLAC.")
+        if file.size > self.MAX_AUDIO_SIZE_BYTES:
+            raise serializers.ValidationError("Audio file must be smaller than 20 MB.")
+        return file
+
+    def validate(self, attrs):
+        image = attrs.get("image")
+        audio = attrs.get("audio")
+        text = (attrs.get("text") or "").strip()
+        if not image and not text:
+            raise serializers.ValidationError("Please provide an image or text for your story.")
+        if audio and not image:
+            raise serializers.ValidationError("Background music can only be attached to an image story.")
+
+        attrs["text"] = text
+        if not attrs.get("gradient_id"):
+            attrs["gradient_id"] = "teal-emerald"
+
+        if audio:
+            duration = float(attrs.get("audio_duration") or self.MAX_AUDIO_DURATION)
+            attrs["audio_duration"] = max(1.0, min(self.MAX_AUDIO_DURATION, duration))
+            attrs["audio_start"] = max(0.0, float(attrs.get("audio_start") or 0.0))
+            if not (attrs.get("audio_name") or "").strip():
+                attrs["audio_name"] = os.path.splitext(audio.name)[0][:120]
+            else:
+                attrs["audio_name"] = attrs["audio_name"].strip()[:120]
+        else:
+            attrs["audio_name"] = ""
+            attrs["audio_start"] = 0.0
+            attrs["audio_duration"] = self.MAX_AUDIO_DURATION
+
+        return attrs

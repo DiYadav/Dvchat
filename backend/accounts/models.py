@@ -1,6 +1,8 @@
+from datetime import timedelta
 from django.db import models
 from django.contrib.auth.models import User
 from django.conf import settings
+from django.utils import timezone
 
 
 class Profile(models.Model):
@@ -12,6 +14,7 @@ class Profile(models.Model):
     face_encoding = models.BinaryField(null=True, blank=True)
     is_face_login_enabled = models.BooleanField(default=False)
     is_private = models.BooleanField(default=False)
+    phone_number = models.CharField(max_length=20, blank=True, null=True, unique=True)
     
     def __str__(self):
         return self.user.username
@@ -81,3 +84,27 @@ class Comment(models.Model):
 
     def __str__(self):
         return f"{self.user.username} on post {self.post.id}: {self.text[:30]}"
+
+
+def default_story_expiry():
+    return timezone.now() + timedelta(hours=24)
+
+
+class Story(models.Model):
+    author = models.ForeignKey(User, related_name='stories', on_delete=models.CASCADE)
+    image = models.ImageField(upload_to='stories/images/', blank=True, null=True)
+    audio = models.FileField(upload_to='stories/audio/', blank=True, null=True)
+    audio_name = models.CharField(max_length=120, blank=True, default="")
+    audio_start = models.FloatField(default=0.0)
+    audio_duration = models.FloatField(default=35.0)
+    text = models.CharField(max_length=200, blank=True, default="")
+    gradient_id = models.CharField(max_length=40, blank=True, default="teal-emerald")
+    viewers = models.ManyToManyField(User, related_name='viewed_stories', blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField(default=default_story_expiry)
+
+    class Meta:
+        ordering = ['created_at']
+
+    def __str__(self):
+        return f"Story by {self.author.username} (expires {self.expires_at})"

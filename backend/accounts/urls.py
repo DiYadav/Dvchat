@@ -20,6 +20,11 @@ from .views import (
     PostImageCreateAPIView,
     CommentCreateAPIView,
     CommentReplyAPIView,
+    DeleteAccountAPIView,
+    SharePostAPIView,
+    StoryListCreateAPIView,
+    StoryDetailAPIView,
+    MarkStoryViewedAPIView,
 )
 
 urlpatterns = [
@@ -27,6 +32,7 @@ urlpatterns = [
     path("profile/", MyProfileAPIView.as_view(), name="my-profile"),
     path("profile/face-settings/", FaceSettingsAPIView.as_view(), name="face-settings"),
     path("profile/<str:username>/", UserProfileDetailAPIView.as_view(), name="user-profile"),
+    path("delete-account/", DeleteAccountAPIView.as_view(), name="delete-account"),
 
     # Follow, Follow Requests, Accept, Decline, Unfollow
     path("follow/", FollowAPIView.as_view(), name="follow"),
@@ -40,7 +46,7 @@ urlpatterns = [
     path("suggestions/", SuggestionsAPIView.as_view(), name="suggestions"),
     path("search/", UserSearchAPIView.as_view(), name="user-search"),
 
-    # Posts, Images, Comments & Replies
+    # Posts, Images, Comments, Replies & Share
     path("posts/", PostListCreateAPIView.as_view(), name="post-list-create"),
     path("posts/<int:post_id>/", PostDetailAPIView.as_view(), name="post-detail"),
     path("posts/<int:post_id>/like/", LikePostAPIView.as_view(), name="like-post"),
@@ -49,4 +55,10 @@ urlpatterns = [
     path("posts/<int:post_id>/images/", PostImageCreateAPIView.as_view(), name="post-image-create"),
     path("posts/<int:post_id>/comments/", CommentCreateAPIView.as_view(), name="post-comment-create"),
     path("posts/<int:post_id>/comments/<int:comment_id>/replies/", CommentReplyAPIView.as_view(), name="comment-reply"),
+    path("posts/<int:post_id>/share/", SharePostAPIView.as_view(), name="share-post"),
+
+    # Stories (24h TTL)
+    path("stories/", StoryListCreateAPIView.as_view(), name="story-list-create"),
+    path("stories/<int:story_id>/", StoryDetailAPIView.as_view(), name="story-detail"),
+    path("stories/<int:story_id>/view/", MarkStoryViewedAPIView.as_view(), name="story-mark-viewed"),
 ]
