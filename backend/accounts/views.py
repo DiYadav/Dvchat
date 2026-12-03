@@ -4,16 +4,18 @@ import numpy as np
 from PIL import Image
 import face_recognition
 
+from datetime import timedelta
 from django.contrib.auth.models import User
 from django.core.files.base import ContentFile
 from django.db.models import Q
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .models import Profile, Follow, Post, PostImage, Comment
+from .models import Profile, Follow, Post, PostImage, Comment, Story
 from .serializers import (
     MyProfileSerializer,
     FaceSettingsSerializer,
@@ -25,6 +27,8 @@ from .serializers import (
     PostImageSerializer,
     CommentSerializer,
     ReplySerializer,
+    StorySerializer,
+    StoryCreateSerializer,
     make_absolute_url,
 )
 
@@ -329,13 +333,25 @@ class FollowAPIView(APIView):
         # (not when re-sending or when the record already existed)
         if created and Notification:
             try:
-                # Avoid duplicate follow notifications from same sender to recipient
-                Notification.objects.get_or_create(
+                Notification.objects.update_or_create(
                     recipient=target_user,
                     sender=request.user,
                     notification_type="follow",
-                    defaults={"text": "sent you a follow invitation."},
+                    text="sent you a follow invitation.",
+                    defaults={"is_read": False},
                 )
+            except Exception:
+                pass
+
+        # If target_user already follows request.user, mark any unread follow notification from them as read
+        if Notification and Follow.objects.filter(follower=target_user, following=request.user, status="accepted").exists():
+            try:
+                Notification.objects.filter(
+                    recipient=request.user,
+                    sender=target_user,
+                    notification_type="follow",
+                    is_read=False,
+                ).update(is_read=True)
             except Exception:
                 pass
 
@@ -345,6 +361,7 @@ class FollowAPIView(APIView):
                 "message": f"Follow invitation sent to {target_user.username}.",
                 "data": {
                     "follow_status": follow.status,
+                    "follow_back_status": follow.status,
                     "is_following": follow.status == "accepted",
                     "followers_count": target_user.follower_set.filter(status="accepted").count(),
                 },
@@ -369,24 +386,35 @@ class AcceptFollowAPIView(APIView):
 
         if Notification:
             try:
-                # Avoid duplicate "accepted" notifications
-                Notification.objects.get_or_create(
+                # Resolve the recipient's incoming follow invitation notification so it doesn't stay pending/unread
+                Notification.objects.filter(
+                    recipient=request.user,
+                    sender=follow.follower,
+                    notification_type="follow",
+                    text="sent you a follow invitation.",
+                ).update(text="started following you.", is_read=True)
+
+                # Notify the follower that their invitation was accepted
+                Notification.objects.update_or_create(
                     recipient=follow.follower,
                     sender=request.user,
                     notification_type="follow",
-                    defaults={"text": "accepted your follow invitation."},
+                    text="accepted your follow invitation.",
+                    defaults={"is_read": False},
                 )
             except Exception:
                 pass
 
-        i_follow_them = Follow.objects.filter(follower=request.user, following_id=user_id, status="accepted").exists()
+        reverse_follow = Follow.objects.filter(follower=request.user, following_id=user_id).first()
+        follow_back_status = reverse_follow.status if reverse_follow else "none"
 
         return Response(
             {
                 "status": "success",
                 "message": f"You accepted @{follow.follower.username}'s follow invitation.",
                 "data": {
-                    "can_follow_back": not i_follow_them,
+                    "can_follow_back": follow_back_status == "none",
+                    "follow_back_status": follow_back_status,
                     "followers_count": request.user.follower_set.filter(status="accepted").count(),
                 },
             },
@@ -406,6 +434,16 @@ class DeclineFollowAPIView(APIView):
             return Response({"detail": "No pending follow invitation found."}, status=status.HTTP_404_NOT_FOUND)
 
         follow.delete()
+        if Notification:
+            try:
+                Notification.objects.filter(
+                    recipient=request.user,
+                    sender_id=user_id,
+                    notification_type="follow",
+                    text="sent you a follow invitation.",
+                ).delete()
+            except Exception:
+                pass
         return Response({"status": "success", "message": "Follow invitation declined."}, status=status.HTTP_200_OK)
 
 
@@ -424,12 +462,26 @@ class FollowRequestsListView(APIView):
 class UnfollowAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
+    def _cleanup_cancelled_notification(self, sender, target_id, was_pending):
+        if was_pending and Notification:
+            try:
+                Notification.objects.filter(
+                    recipient_id=target_id,
+                    sender=sender,
+                    notification_type="follow",
+                    text="sent you a follow invitation.",
+                ).delete()
+            except Exception:
+                pass
+
     def delete(self, request, user_id):
         follow = Follow.objects.filter(follower=request.user, following_id=user_id).first()
         if not follow:
             return Response({"detail": "You are not following this user."}, status=status.HTTP_404_NOT_FOUND)
 
+        was_pending = follow.status == "pending"
         follow.delete()
+        self._cleanup_cancelled_notification(request.user, user_id, was_pending)
         target_user = User.objects.filter(id=user_id).first()
         followers_count = target_user.follower_set.filter(status="accepted").count() if target_user else 0
 
@@ -451,7 +503,9 @@ class UnfollowAPIView(APIView):
         if not follow:
             return Response({"detail": "You are not following this user."}, status=status.HTTP_404_NOT_FOUND)
 
+        was_pending = follow.status == "pending"
         follow.delete()
+        self._cleanup_cancelled_notification(request.user, target_id, was_pending)
         target_user = User.objects.filter(id=target_id).first()
         followers_count = target_user.follower_set.filter(status="accepted").count() if target_user else 0
 
@@ -965,6 +1019,137 @@ class SharePostAPIView(APIView):
                 "message": f"Post shared with {len(sent_to)} friend(s).",
                 "sent_to": sent_to,
                 "errors": errors,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class StoryListCreateAPIView(APIView):
+    """
+    GET:  Returns active (<24h) stories grouped by user (own stories + accepted followed users).
+          Also prunes expired stories so only 24h stories remain active.
+    POST: Creates a new 24h story (image and/or text + gradient_id).
+    """
+    permission_classes = [IsAuthenticated]
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
+
+    def get(self, request):
+        now = timezone.now()
+        # Clean up expired stories (> 24h) and their media files
+        expired_stories = Story.objects.filter(expires_at__lte=now)
+        for expired in expired_stories:
+            if expired.image:
+                expired.image.delete(save=False)
+            if expired.audio:
+                expired.audio.delete(save=False)
+        expired_stories.delete()
+
+        following_ids = list(
+            Follow.objects.filter(follower=request.user, status="accepted")
+            .values_list("following_id", flat=True)
+        )
+        allowed_author_ids = following_ids + [request.user.id]
+
+        active_stories = (
+            Story.objects.filter(author_id__in=allowed_author_ids, expires_at__gt=now)
+            .select_related("author", "author__profile")
+            .prefetch_related("viewers")
+            .order_by("created_at")
+        )
+
+        serialized = StorySerializer(active_stories, many=True, context={"request": request}).data
+
+        grouped_map = {}
+        for item in serialized:
+            uid = item["author_id"]
+            if uid not in grouped_map:
+                grouped_map[uid] = {
+                    "user_id": uid,
+                    "username": item["author"],
+                    "avatar": item["author_profileimg"],
+                    "is_own": uid == request.user.id,
+                    "stories": [],
+                }
+            grouped_map[uid]["stories"].append(item)
+
+        own_group = grouped_map.pop(request.user.id, None)
+        other_groups = list(grouped_map.values())
+        # Keep unseen story groups first, ordered newest-story-first within each bucket
+        unseen_groups = [g for g in other_groups if any(not s["is_viewed"] for s in g["stories"])]
+        seen_groups = [g for g in other_groups if all(s["is_viewed"] for s in g["stories"])]
+        unseen_groups.sort(key=lambda g: g["stories"][-1]["created_at"], reverse=True)
+        seen_groups.sort(key=lambda g: g["stories"][-1]["created_at"], reverse=True)
+
+        ordered_groups = ([own_group] if own_group else []) + unseen_groups + seen_groups
+
+        return Response(
+            {
+                "status": "success",
+                "following_count": len(following_ids),
+                "data": ordered_groups,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+    def post(self, request):
+        serializer = StoryCreateSerializer(data=request.data)
+        if serializer.is_valid():
+            story = serializer.save(
+                author=request.user,
+                expires_at=timezone.now() + timedelta(hours=24),
+            )
+            return Response(
+                {
+                    "status": "success",
+                    "message": "Story added for 24 hours.",
+                    "data": StorySerializer(story, context={"request": request}).data,
+                },
+                status=status.HTTP_201_CREATED,
+            )
+        return Response(
+            {"status": "error", "errors": serializer.errors},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+
+class StoryDetailAPIView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def delete(self, request, story_id):
+        story = Story.objects.filter(id=story_id).first()
+        if not story:
+            return Response({"detail": "Story not found."}, status=status.HTTP_404_NOT_FOUND)
+        if story.author != request.user:
+            return Response({"detail": "You can only delete your own story."}, status=status.HTTP_403_FORBIDDEN)
+
+        if story.image:
+            story.image.delete(save=False)
+        if story.audio:
+            story.audio.delete(save=False)
+        story.delete()
+        return Response({"status": "success", "message": "Story deleted."}, status=status.HTTP_200_OK)
+
+
+class MarkStoryViewedAPIView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, story_id):
+        story = Story.objects.filter(id=story_id, expires_at__gt=timezone.now()).first()
+        if not story:
+            return Response({"detail": "Story not found or expired."}, status=status.HTTP_404_NOT_FOUND)
+
+        is_owner = story.author == request.user
+        is_follower = Follow.objects.filter(
+            follower=request.user, following=story.author, status="accepted"
+        ).exists()
+        if not is_owner and not is_follower:
+            return Response({"detail": "Not authorized to view this story."}, status=status.HTTP_403_FORBIDDEN)
+
+        story.viewers.add(request.user)
+        return Response(
+            {
+                "status": "success",
+                "data": {"viewers_count": story.viewers.exclude(id=story.author_id).count()},
             },
             status=status.HTTP_200_OK,
         )
