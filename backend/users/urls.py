@@ -5,6 +5,9 @@ from .views import (
     LoginAPIView,
     FaceLoginAPIView,
     LogoutAPIView,
+    ForgotPasswordRequestAPIView,
+    VerifyResetOTPAPIView,
+    ResetPasswordConfirmAPIView,
 )
 
 urlpatterns = [
@@ -15,4 +18,7 @@ urlpatterns = [
     path('face-login/', FaceLoginAPIView.as_view(), name='face_login_alias'),
     path('logout/', LogoutAPIView.as_view(), name='logout'),
     path('token/refresh/', TokenRefreshView.as_view(), name='token_refresh'),
+    path('forgot-password/request/', ForgotPasswordRequestAPIView.as_view(), name='forgot_password_request'),
+    path('forgot-password/verify-otp/', VerifyResetOTPAPIView.as_view(), name='forgot_password_verify_otp'),
+    path('forgot-password/reset/', ResetPasswordConfirmAPIView.as_view(), name='forgot_password_reset'),
 ]

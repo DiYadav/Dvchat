@@ -1,10 +1,18 @@
 import base64
+from datetime import timedelta
 import io
+import secrets
 import numpy as np
 from PIL import Image
 import face_recognition
+from django.conf import settings
 from django.contrib.auth import get_user_model, logout
+from django.contrib.auth.hashers import check_password, make_password
+from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.files.base import ContentFile
+from django.core.validators import validate_email
+from django.utils import timezone
 from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import csrf_exempt
 from rest_framework import status
@@ -13,7 +21,9 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.tokens import RefreshToken
 from accounts.models import Profile
+from .models import PasswordResetOTP
 from .serializers import LoginSerializer
+from .utils import normalize_phone_number, send_email_otp, send_sms_otp
 
 User = get_user_model()
 
@@ -54,6 +64,7 @@ class RegisterAPIView(APIView):
     def post(self, request):
         username = request.data.get("username")
         email = request.data.get("email")
+        phone_raw = request.data.get("phone_number")
         password1 = request.data.get("password1")
         password2 = request.data.get("password2")
         face_image_data = request.data.get("face_image")
@@ -79,18 +90,33 @@ class RegisterAPIView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        if User.objects.filter(email=email).exists():
+        if User.objects.filter(email__iexact=email.strip()).exists():
             return Response(
                 {"status": "error", "message": "Email already registered."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        try:
+            phone_number = normalize_phone_number(phone_raw)
+        except ValueError as e:
+            return Response(
+                {"status": "error", "message": str(e)},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if phone_number and Profile.objects.filter(phone_number=phone_number).exists():
+            return Response(
+                {"status": "error", "message": "Phone number is already registered."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
         user = None
         try:
-            user = User.objects.create_user(username=username, email=email, password=password1)
+            user = User.objects.create_user(username=username, email=email.strip(), password=password1)
             profile_data = {
                 "user": user,
                 "is_face_login_enabled": False,
+                "phone_number": phone_number,
             }
 
             # Face capture during registration is optional
@@ -259,5 +285,254 @@ class LogoutAPIView(APIView):
         logout(request)
         return Response(
             {"status": "success", "message": "Logged out successfully."},
+            status=status.HTTP_200_OK,
+        )
+
+
+def _find_user_for_recovery(method: str, identifier: str):
+    """Finds user & canonical target string for email or phone recovery."""
+    if method == "email":
+        email = identifier.strip()
+        validate_email(email)
+        user = User.objects.filter(email__iexact=email).first()
+        return user, email.lower()
+
+    normalized = normalize_phone_number(identifier)
+    if not normalized:
+        raise ValueError("Phone number is required.")
+    profile = Profile.objects.select_related("user").filter(phone_number=normalized).first()
+    if not profile and not normalized.startswith("+") and len(normalized) == 10:
+        matches = Profile.objects.select_related("user").filter(phone_number__endswith=normalized)
+        if matches.count() == 1:
+            profile = matches.first()
+    canonical = profile.phone_number if profile else normalized
+    return (profile.user if profile else None), canonical
+
+
+class ForgotPasswordRequestAPIView(APIView):
+    """
+    Step 1: Request a 6-digit password reset OTP via Email or Phone Number.
+    """
+    authentication_classes = []
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        raw_identifier = (request.data.get("identifier") or request.data.get("email") or request.data.get("phone_number") or "").strip()
+        method = (request.data.get("method") or "").strip().lower()
+
+        if not raw_identifier:
+            return Response(
+                {"status": "error", "message": "Please enter your registered email address or phone number."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if method not in ("email", "phone"):
+            method = "email" if "@" in raw_identifier else "phone"
+
+        try:
+            user, target = _find_user_for_recovery(method, raw_identifier)
+        except (DjangoValidationError, ValueError) as e:
+            msg = e.messages[0] if hasattr(e, "messages") and e.messages else str(e)
+            return Response({"status": "error", "message": msg}, status=status.HTTP_400_BAD_REQUEST)
+
+        generic_msg = (
+            "If an account matches that email address, a 6-digit verification code has been sent."
+            if method == "email"
+            else "If an account matches that phone number, a 6-digit verification code has been sent."
+        )
+
+        if not user:
+            if settings.DEBUG:
+                not_found_msg = (
+                    "No account found with that email address."
+                    if method == "email"
+                    else "No account found with that phone number. Make sure it is saved in Settings or Registration."
+                )
+                return Response(
+                    {"status": "error", "message": not_found_msg},
+                    status=status.HTTP_404_NOT_FOUND,
+                )
+            return Response({"status": "success", "message": generic_msg, "method": method}, status=status.HTTP_200_OK)
+
+        # Invalidate previous unused OTPs for this user & channel
+        PasswordResetOTP.objects.filter(user=user, channel=method, is_used=False).update(is_used=True)
+
+        otp = f"{secrets.randbelow(900000) + 100000}"
+        PasswordResetOTP.objects.create(
+            user=user,
+            channel=method,
+            target=target,
+            otp_hash=make_password(otp),
+            expires_at=timezone.now() + timedelta(minutes=10),
+        )
+
+        try:
+            if method == "email":
+                delivered_externally = send_email_otp(user.email, otp, user.username)
+            else:
+                delivered_externally = send_sms_otp(target, otp, user.username)
+        except Exception as exc:
+            return Response(
+                {"status": "error", "message": f"Unable to send verification code: {exc}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+
+        payload = {
+            "status": "success",
+            "message": generic_msg,
+            "method": method,
+            "delivery_mode": ("smtp" if method == "email" else "sms") if delivered_externally else "console",
+        }
+        # Only expose dev_otp in DEBUG console mode when no external SMTP/SMS provider is configured
+        if settings.DEBUG and not delivered_externally:
+            payload["dev_otp"] = otp
+
+        return Response(payload, status=status.HTTP_200_OK)
+
+
+class VerifyResetOTPAPIView(APIView):
+    """
+    Step 2: Verify the 6-digit OTP and issue a short-lived reset_token.
+    """
+    authentication_classes = []
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        raw_identifier = (request.data.get("identifier") or "").strip()
+        otp = (request.data.get("otp") or "").strip()
+        method = (request.data.get("method") or "").strip().lower()
+
+        if not raw_identifier or not otp:
+            return Response(
+                {"status": "error", "message": "Identifier and 6-digit verification code are required."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if method not in ("email", "phone"):
+            method = "email" if "@" in raw_identifier else "phone"
+
+        try:
+            user, target = _find_user_for_recovery(method, raw_identifier)
+        except (DjangoValidationError, ValueError):
+            user, target = None, raw_identifier
+
+        if not user:
+            return Response(
+                {"status": "error", "message": "Invalid or expired verification code."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        record = (
+            PasswordResetOTP.objects.filter(
+                user=user,
+                channel=method,
+                target=target,
+                is_used=False,
+                expires_at__gt=timezone.now(),
+            )
+            .order_by("-created_at")
+            .first()
+        )
+
+        if not record:
+            return Response(
+                {"status": "error", "message": "Verification code is invalid or has expired."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if record.attempts >= 5:
+            record.is_used = True
+            record.save(update_fields=["is_used"])
+            return Response(
+                {"status": "error", "message": "Too many incorrect attempts. Please request a new code."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if not check_password(otp, record.otp_hash):
+            record.attempts += 1
+            record.save(update_fields=["attempts"])
+            remaining = max(0, 5 - record.attempts)
+            return Response(
+                {
+                    "status": "error",
+                    "message": f"Incorrect verification code. {remaining} attempt(s) left.",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        reset_token = secrets.token_urlsafe(32)
+        record.is_verified = True
+        record.reset_token = reset_token
+        record.save(update_fields=["is_verified", "reset_token"])
+
+        return Response(
+            {
+                "status": "success",
+                "message": "Code verified. You can now set a new password.",
+                "data": {
+                    "reset_token": reset_token,
+                    "username": user.username,
+                },
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class ResetPasswordConfirmAPIView(APIView):
+    """
+    Step 3: Reset the user's password using the verified reset_token.
+    """
+    authentication_classes = []
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        reset_token = (request.data.get("reset_token") or "").strip()
+        new_password = request.data.get("new_password") or ""
+        confirm_password = request.data.get("confirm_password") or ""
+
+        if not reset_token or not new_password or not confirm_password:
+            return Response(
+                {"status": "error", "message": "Reset token and both password fields are required."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if new_password != confirm_password:
+            return Response(
+                {"status": "error", "message": "Passwords do not match."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        record = PasswordResetOTP.objects.select_related("user").filter(
+            reset_token=reset_token,
+            is_verified=True,
+            is_used=False,
+            expires_at__gt=timezone.now(),
+        ).first()
+
+        if not record:
+            return Response(
+                {"status": "error", "message": "Reset session is invalid or has expired. Please start again."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        user = record.user
+        try:
+            validate_password(new_password, user=user)
+        except DjangoValidationError as e:
+            return Response(
+                {"status": "error", "message": " ".join(e.messages)},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        user.set_password(new_password)
+        user.save()
+
+        PasswordResetOTP.objects.filter(user=user, is_used=False).update(is_used=True)
+
+        return Response(
+            {
+                "status": "success",
+                "message": "Password reset successfully. You can now log in.",
+            },
             status=status.HTTP_200_OK,
         )
