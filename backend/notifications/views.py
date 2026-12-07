@@ -2,7 +2,7 @@ from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
-from accounts.models import Follow
+from accounts.models import Follow, touch_user_activity
 from .models import Notification
 from .serializers import NotificationSerializer
 
@@ -66,5 +66,6 @@ class UnreadNotificationsCountView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
+        touch_user_activity(request.user)
         count = request.user.notifications.filter(is_read=False).count()
         return Response({"status": "success", "unread_count": count}, status=status.HTTP_200_OK)

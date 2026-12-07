@@ -20,7 +20,7 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.tokens import RefreshToken
-from accounts.models import Profile
+from accounts.models import Profile, touch_user_activity
 from .models import PasswordResetOTP
 from .serializers import LoginSerializer
 from .utils import normalize_phone_number, send_email_otp, send_sms_otp
@@ -36,6 +36,8 @@ class LoginAPIView(APIView):
         serializer = LoginSerializer(data=request.data)
         if serializer.is_valid():
             val_data = serializer.validated_data
+            user_obj = User.objects.filter(id=val_data["user"]["id"]).first()
+            touch_user_activity(user_obj)
             return Response(
                 {
                     "status": "success",
@@ -229,6 +231,7 @@ class FaceLoginAPIView(APIView):
                 )
 
             # Issue JWT tokens on successful facial recognition match
+            touch_user_activity(user)
             refresh = RefreshToken.for_user(user)
             access_token = refresh.access_token
 
@@ -282,6 +285,7 @@ class LogoutAPIView(APIView):
             except Exception:
                 pass
 
+        touch_user_activity(request.user, offset_seconds=-65)
         logout(request)
         return Response(
             {"status": "success", "message": "Logged out successfully."},
