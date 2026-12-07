@@ -1,9 +1,10 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useParams, Link, useNavigate, useSearchParams } from "react-router-dom";
 import api from "../api/axios";
 import Navbar from "../components/Navbar";
 import ProfileCamera from "../components/ProfileCamera";
 import SharePostModal from "../components/SharePostModal";
+import PostMediaViewer from "../components/PostMediaViewer";
 import shareIcon from "../assets/shareImage.png";
 
 function timeSince(dateString) {
@@ -26,6 +27,344 @@ function timeSince(dateString) {
   return "just now";
 }
 
+function ProfilePostItem({
+  post,
+  profile,
+  isSelf,
+  initiallyOpenComments,
+  onLikeToggled,
+  onCommentAdded,
+  onReplyAdded,
+  onPostDeleted,
+  onShareClick,
+}) {
+  const [showComments, setShowComments] = useState(initiallyOpenComments);
+  const [commentText, setCommentText] = useState("");
+  const [postingComment, setPostingComment] = useState(false);
+  const [liking, setLiking] = useState(false);
+  const [replyingToId, setReplyingToId] = useState(null);
+  const [replyText, setReplyText] = useState("");
+  const [postingReply, setPostingReply] = useState(false);
+  const [expandedReplies, setExpandedReplies] = useState({});
+
+  const comments = post.comments || [];
+
+  const handleLike = async () => {
+    if (liking) return;
+    try {
+      setLiking(true);
+      await onLikeToggled(post.id);
+    } finally {
+      setLiking(false);
+    }
+  };
+
+  const handleCommentSubmit = async (e) => {
+    e.preventDefault();
+    if (!commentText.trim() || postingComment) return;
+    try {
+      setPostingComment(true);
+      const added = await onCommentAdded(post.id, commentText.trim());
+      if (added) {
+        setCommentText("");
+        setShowComments(true);
+      }
+    } finally {
+      setPostingComment(false);
+    }
+  };
+
+  const handleReplySubmit = async (e, commentId) => {
+    e.preventDefault();
+    if (!replyText.trim() || postingReply) return;
+    try {
+      setPostingReply(true);
+      const res = await api.post(
+        `/accounts/posts/${post.id}/comments/${commentId}/replies/`,
+        { comment_text: replyText.trim() },
+      );
+      if (res.data?.status === "success" && res.data?.data) {
+        onReplyAdded(post.id, commentId, res.data.data);
+        setReplyText("");
+        setReplyingToId(null);
+        setExpandedReplies((prev) => ({ ...prev, [commentId]: true }));
+      }
+    } catch (err) {
+      console.error("Failed to add reply:", err);
+    } finally {
+      setPostingReply(false);
+    }
+  };
+
+  const handleDelete = async () => {
+    if (!window.confirm("Are you sure you want to delete this post?")) return;
+    try {
+      await api.delete(`/accounts/posts/${post.id}/`);
+      onPostDeleted(post.id);
+    } catch (err) {
+      console.error("Failed to delete post:", err);
+    }
+  };
+
+  return (
+    <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-lg">
+      {/* Post Header */}
+      <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-800">
+        <div className="flex items-center space-x-3">
+          <img
+            src={profile.profileimg || "/media/blank-profile-picture.png"}
+            alt={profile.username}
+            onError={(e) => {
+              e.target.onerror = null;
+              e.target.src = "/media/blank-profile-picture.png";
+            }}
+            className="w-10 h-10 rounded-full object-cover border border-slate-700"
+          />
+          <div>
+            <span className="font-bold text-white text-sm">
+              @{profile.username}
+            </span>
+            <p className="text-[11px] text-gray-400">
+              {timeSince(post.created_at)}
+            </p>
+          </div>
+        </div>
+
+        {isSelf && (
+          <button
+            onClick={handleDelete}
+            title="Delete post"
+            className="text-gray-500 hover:text-red-400 p-1.5 rounded-lg hover:bg-slate-800 transition"
+          >
+            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+            </svg>
+          </button>
+        )}
+      </div>
+
+      {/* Caption */}
+      {post.caption && (
+        <p className="px-5 py-3 text-sm text-gray-200 whitespace-pre-line leading-relaxed">
+          {post.caption}
+        </p>
+      )}
+
+      {/* Post Image / Video / Music */}
+      <PostMediaViewer post={post} maxHeightClass="max-h-[460px]" />
+
+      {/* Action Bar */}
+      <div className="px-5 py-3 border-t border-slate-800/80 space-y-3">
+        <div className="flex items-center space-x-6 text-xs text-gray-300">
+          <button
+            onClick={handleLike}
+            disabled={liking}
+            className="flex items-center space-x-1.5 hover:text-rose-400 transition"
+          >
+            <svg
+              className={`w-5 h-5 transition transform active:scale-125 ${
+                post.is_liked
+                  ? "text-rose-500 fill-rose-500"
+                  : "text-gray-400"
+              }`}
+              viewBox="0 0 24 24"
+              stroke="currentColor"
+              strokeWidth="2"
+              fill={post.is_liked ? "currentColor" : "none"}
+            >
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                d="M4.318 6.318a4.5 4.5 0 000 6.364L12 20.364l7.682-7.682a4.5 4.5 0 00-6.364-6.364L12 7.636l-1.318-1.318a4.5 4.5 0 00-6.364 0z"
+              />
+            </svg>
+            <span className={post.is_liked ? "text-rose-400 font-bold" : ""}>
+              {post.likes_count || 0} likes
+            </span>
+          </button>
+
+          <button
+            onClick={() => setShowComments((v) => !v)}
+            className="flex items-center space-x-1.5 hover:text-teal-400 transition"
+          >
+            <svg
+              className="w-5 h-5 text-teal-400"
+              fill="none"
+              stroke="currentColor"
+              viewBox="0 0 24 24"
+            >
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeWidth="2"
+                d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z"
+              />
+            </svg>
+            <span>{comments.length} comments</span>
+          </button>
+
+          <button
+            onClick={() => onShareClick(post)}
+            className="flex items-center space-x-1.5 text-white hover:text-teal-400 transition ml-auto"
+            title="Share post"
+          >
+            <img
+              src={shareIcon}
+              alt="Share"
+              className="w-5 h-5 object-contain"
+            />
+          </button>
+        </div>
+
+        {/* Comments Section */}
+        {showComments && (
+          <div className="pt-3 border-t border-slate-800/80 space-y-3">
+            <div className="space-y-2.5 max-h-60 overflow-y-auto pr-1 [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
+              {comments.length === 0 ? (
+                <p className="text-xs text-gray-500 py-1">No comments yet.</p>
+              ) : (
+                comments.map((comment) => {
+                  const replies = comment.replies || [];
+                  const showReplies = !!expandedReplies[comment.id];
+                  return (
+                    <div key={comment.id} className="text-xs space-y-1.5">
+                      <div className="flex items-start space-x-2.5">
+                        <img
+                          src={
+                            comment.profileimg || "/media/blank-profile-picture.png"
+                          }
+                          alt={comment.username}
+                          onError={(e) => {
+                            e.target.onerror = null;
+                            e.target.src = "/media/blank-profile-picture.png";
+                          }}
+                          className="w-6 h-6 rounded-full object-cover border border-slate-800 flex-shrink-0"
+                        />
+                        <div className="flex-1">
+                          <div className="bg-slate-950/70 border border-slate-800 rounded-xl px-3 py-1.5">
+                            <div className="flex items-center justify-between">
+                              <span className="font-semibold text-teal-300">
+                                @{comment.username}
+                              </span>
+                              <span className="text-[10px] text-gray-500">
+                                {timeSince(comment.created_at)}
+                              </span>
+                            </div>
+                            <p className="text-gray-200 mt-0.5">{comment.text}</p>
+                          </div>
+
+                          <div className="flex items-center space-x-3 mt-1 pl-1">
+                            <button
+                              onClick={() =>
+                                setReplyingToId((prev) =>
+                                  prev === comment.id ? null : comment.id,
+                                )
+                              }
+                              className="text-[11px] text-teal-400 hover:text-teal-300 font-medium transition"
+                            >
+                              {replyingToId === comment.id ? "Cancel" : "Reply"}
+                            </button>
+                            {replies.length > 0 && (
+                              <button
+                                onClick={() =>
+                                  setExpandedReplies((prev) => ({
+                                    ...prev,
+                                    [comment.id]: !prev[comment.id],
+                                  }))
+                                }
+                                className="text-[11px] text-gray-400 hover:text-gray-200 transition"
+                              >
+                                {showReplies
+                                  ? "Hide replies"
+                                  : `View ${replies.length} ${replies.length === 1 ? "reply" : "replies"}`}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      {replyingToId === comment.id && (
+                        <form
+                          onSubmit={(e) => handleReplySubmit(e, comment.id)}
+                          className="pl-8 flex items-center space-x-2"
+                        >
+                          <input
+                            type="text"
+                            value={replyText}
+                            onChange={(e) => setReplyText(e.target.value)}
+                            placeholder={`Reply to @${comment.username}...`}
+                            className="flex-1 bg-slate-950 border border-slate-800 rounded-xl px-3 py-1.5 text-xs text-white placeholder-gray-500 focus:outline-none focus:border-teal-500"
+                          />
+                          <button
+                            type="submit"
+                            disabled={postingReply || !replyText.trim()}
+                            className="bg-teal-500 hover:bg-teal-600 disabled:opacity-40 text-slate-950 font-bold px-3 py-1.5 rounded-xl text-xs transition"
+                          >
+                            {postingReply ? "..." : "Send"}
+                          </button>
+                        </form>
+                      )}
+
+                      {showReplies && replies.length > 0 && (
+                        <div className="pl-8 space-y-1.5">
+                          {replies.map((reply) => (
+                            <div key={reply.id} className="flex items-start space-x-2">
+                              <img
+                                src={
+                                  reply.profileimg ||
+                                  "/media/blank-profile-picture.png"
+                                }
+                                alt={reply.username}
+                                onError={(e) => {
+                                  e.target.onerror = null;
+                                  e.target.src = "/media/blank-profile-picture.png";
+                                }}
+                                className="w-5 h-5 rounded-full object-cover border border-slate-800 flex-shrink-0"
+                              />
+                              <div className="bg-slate-950/50 border border-slate-800 rounded-xl px-2.5 py-1 flex-1">
+                                <div className="flex items-center justify-between">
+                                  <span className="font-semibold text-teal-300 text-[11px]">
+                                    @{reply.username}
+                                  </span>
+                                  <span className="text-[10px] text-gray-500">
+                                    {timeSince(reply.created_at)}
+                                  </span>
+                                </div>
+                                <p className="text-gray-200 text-[11px]">{reply.text}</p>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            <form onSubmit={handleCommentSubmit} className="flex items-center space-x-2">
+              <input
+                type="text"
+                value={commentText}
+                onChange={(e) => setCommentText(e.target.value)}
+                placeholder="Write a comment..."
+                className="flex-1 bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-xs text-white placeholder-gray-500 focus:outline-none focus:border-teal-500"
+              />
+              <button
+                type="submit"
+                disabled={postingComment || !commentText.trim()}
+                className="bg-teal-500 hover:bg-teal-600 disabled:opacity-40 text-slate-950 font-bold px-4 py-2 rounded-xl text-xs transition"
+              >
+                {postingComment ? "..." : "Post"}
+              </button>
+            </form>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 const Profile = () => {
   const { username } = useParams();
   const navigate = useNavigate();
@@ -34,11 +373,11 @@ const Profile = () => {
   const [profile, setProfile] = useState(null);
   const [loading, setLoading] = useState(true);
   const [followLoading, setFollowLoading] = useState(false);
-  const [selectedPost, setSelectedPost] = useState(null);
+  const [selectedPostId, setSelectedPostId] = useState(null);
+  const [fallbackPost, setFallbackPost] = useState(null);
   const [currentUser, setCurrentUser] = useState(null);
-  const [modalCommentText, setModalCommentText] = useState("");
-  const [modalSubmittingComment, setModalSubmittingComment] = useState(false);
   const [showCamera, setShowCamera] = useState(false);
+  const postListRefs = useRef({});
 
   // Follow list modal states
   const [followListModal, setFollowListModal] = useState(null); // 'followers' | 'following' | null
@@ -113,31 +452,54 @@ const handleCameraCapture = async (file) => {
     fetchProfile();
   }, [username]);
 
-  // Auto-open the post modal when navigated from a shared post link (?post=ID)
+  // Auto-open the posts list scrolled to the requested post (?post=ID)
   useEffect(() => {
     if (!autoOpenPostId) return;
 
-    // Try to find in already-loaded posts first
     if (profile?.posts) {
       const target = profile.posts.find((p) => p.id === autoOpenPostId);
       if (target) {
-        setSelectedPost(target);
+        setFallbackPost(null);
+        setSelectedPostId(target.id);
         return;
       }
     }
 
-    // If not found in list (profile not yet loaded or post not in list),
-    // fetch the individual post from the API
     const fetchPost = async () => {
       try {
         const res = await api.get(`/accounts/posts/${autoOpenPostId}/`);
-        if (res.data?.data) setSelectedPost(res.data.data);
+        if (res.data?.data) {
+          setFallbackPost(res.data.data);
+          setSelectedPostId(res.data.data.id);
+        }
       } catch (err) {
         console.error("Could not load shared post:", err);
       }
     };
     fetchPost();
-  }, [autoOpenPostId, profile]);
+  }, [autoOpenPostId, profile?.username, profile?.posts?.length]);
+
+  // Scroll directly to the clicked post when the scrollable posts list opens
+  useEffect(() => {
+    if (!selectedPostId) return;
+    const timer = setTimeout(() => {
+      const el = postListRefs.current[selectedPostId];
+      if (el) {
+        el.scrollIntoView({ behavior: "auto", block: "start" });
+      }
+    }, 30);
+    return () => clearTimeout(timer);
+  }, [selectedPostId]);
+
+  // Close scrollable posts modal on Escape
+  useEffect(() => {
+    if (!selectedPostId) return;
+    const onKeyDown = (e) => {
+      if (e.key === "Escape") setSelectedPostId(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [selectedPostId]);
 
   // Handle Send Follow / Cancel Follow / Unfollow
   const handleFollowToggle = async () => {
@@ -240,58 +602,108 @@ const handleCameraCapture = async (file) => {
     }
   };
 
-  // Like post inside modal
+  // Like post inside scrollable list
   const handleModalLike = async (postId) => {
     try {
       const res = await api.post(`/accounts/posts/${postId}/toggle-like/`);
       if (res.data?.status === "success" && res.data?.data) {
         const { is_liked, no_of_likes } = res.data.data;
-        setSelectedPost((prev) =>
-          prev ? { ...prev, is_liked, likes_count: no_of_likes } : prev,
+        setProfile((prev) =>
+          prev
+            ? {
+                ...prev,
+                posts: (prev.posts || []).map((p) =>
+                  p.id === postId
+                    ? { ...p, is_liked, likes_count: no_of_likes }
+                    : p,
+                ),
+              }
+            : prev,
         );
-        setProfile((prev) => ({
-          ...prev,
-          posts: prev.posts.map((p) =>
-            p.id === postId ? { ...p, is_liked, likes_count: no_of_likes } : p,
-          ),
-        }));
+        setFallbackPost((prev) =>
+          prev && prev.id === postId
+            ? { ...prev, is_liked, likes_count: no_of_likes }
+            : prev,
+        );
       }
     } catch (err) {
       console.error("Failed to toggle like:", err);
     }
   };
 
-  // Add comment inside modal
-  const handleModalAddComment = async (e, postId) => {
-    e.preventDefault();
-    if (!modalCommentText.trim() || modalSubmittingComment) return;
+  // Add comment inside scrollable list
+  const handleModalAddComment = async (postId, text) => {
     try {
-      setModalSubmittingComment(true);
       const res = await api.post(`/accounts/posts/${postId}/comments/`, {
-        comment_text: modalCommentText.trim(),
+        comment_text: text,
       });
       if (res.data?.status === "success" && res.data?.data) {
-        const newComment = res.data.data;
-        setSelectedPost((prev) =>
+        const newComment = { ...res.data.data, replies: [] };
+        setProfile((prev) =>
           prev
+            ? {
+                ...prev,
+                posts: (prev.posts || []).map((p) =>
+                  p.id === postId
+                    ? { ...p, comments: [...(p.comments || []), newComment] }
+                    : p,
+                ),
+              }
+            : prev,
+        );
+        setFallbackPost((prev) =>
+          prev && prev.id === postId
             ? { ...prev, comments: [...(prev.comments || []), newComment] }
             : prev,
         );
-        setProfile((prev) => ({
-          ...prev,
-          posts: prev.posts.map((p) =>
-            p.id === postId
-              ? { ...p, comments: [...(p.comments || []), newComment] }
-              : p,
-          ),
-        }));
-        setModalCommentText("");
+        return true;
       }
     } catch (err) {
       console.error("Add comment failed:", err);
-    } finally {
-      setModalSubmittingComment(false);
     }
+    return false;
+  };
+
+  // Add reply inside scrollable list
+  const handleModalReplyAdded = (postId, commentId, newReply) => {
+    const appendReply = (commentsList) =>
+      (commentsList || []).map((c) =>
+        c.id === commentId
+          ? { ...c, replies: [...(c.replies || []), newReply] }
+          : c,
+      );
+
+    setProfile((prev) =>
+      prev
+        ? {
+            ...prev,
+            posts: (prev.posts || []).map((p) =>
+              p.id === postId ? { ...p, comments: appendReply(p.comments) } : p,
+            ),
+          }
+        : prev,
+    );
+    setFallbackPost((prev) =>
+      prev && prev.id === postId
+        ? { ...prev, comments: appendReply(prev.comments) }
+        : prev,
+    );
+  };
+
+  // Delete own post inside scrollable list
+  const handleModalDeletePost = (postId) => {
+    setProfile((prev) => {
+      if (!prev) return prev;
+      const remaining = (prev.posts || []).filter((p) => p.id !== postId);
+      if (remaining.length === 0) {
+        setSelectedPostId(null);
+      }
+      return {
+        ...prev,
+        posts: remaining,
+        posts_count: Math.max(0, (prev.posts_count || remaining.length + 1) - 1),
+      };
+    });
   };
 
   if (loading) {
@@ -598,19 +1010,44 @@ const handleCameraCapture = async (file) => {
               {posts.map((post) => (
                 <div
                   key={post.id}
-                  onClick={() => setSelectedPost(post)}
+                  onClick={() => {
+                    setFallbackPost(null);
+                    setSelectedPostId(post.id);
+                  }}
                   className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden cursor-pointer group hover:border-teal-500/50 transition duration-200 relative aspect-square flex flex-col justify-between"
                 >
-                  {post.image ? (
-                    <img
-                      src={post.image}
-                      alt="post"
-                      onError={(e) => {
-                        e.target.onerror = null;
-                        e.target.style.display = "none";
-                      }}
-                      className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
-                    />
+                  {post.video ? (
+                    <>
+                      <video
+                        src={post.video}
+                        muted
+                        preload="metadata"
+                        className="w-full h-full object-cover group-hover:scale-105 transition duration-300 bg-black"
+                      />
+                      <span className="absolute top-2.5 right-2.5 bg-black/70 text-teal-300 text-[10px] font-semibold px-2 py-0.5 rounded-full border border-white/10">
+                        ▶ {post.video_duration ? `${Math.round(post.video_duration)}s` : "Video"}
+                      </span>
+                    </>
+                  ) : post.image ? (
+                    <>
+                      <img
+                        src={post.image}
+                        alt="post"
+                        onError={(e) => {
+                          e.target.onerror = null;
+                          e.target.style.display = "none";
+                        }}
+                        className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
+                      />
+                      {post.audio && (
+                        <span
+                          className="absolute top-2.5 right-2.5 bg-black/70 text-teal-300 text-[11px] px-2 py-0.5 rounded-full border border-white/10"
+                          title={post.audio_name || "Music attached"}
+                        >
+                          🎵
+                        </span>
+                      )}
+                    </>
                   ) : (
                     <div className="w-full h-full p-4 flex items-center justify-center text-center bg-slate-950 text-gray-300 text-xs">
                       <p className="line-clamp-4">{post.caption}</p>
@@ -707,18 +1144,18 @@ const handleCameraCapture = async (file) => {
         </div>
       )}
 
-      {/* Post Detail Modal */}
-      {selectedPost && (
+      {/* Scrollable Posts List Modal (shows all posts of this user starting at clicked post) */}
+      {selectedPostId && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4"
-          onClick={() => setSelectedPost(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-sm p-2 sm:p-4"
+          onClick={() => setSelectedPostId(null)}
         >
           <div
-            className="bg-slate-900 border border-slate-800 rounded-3xl max-w-2xl w-full max-h-[90vh] overflow-y-auto p-6 space-y-4 shadow-2xl"
+            className="bg-slate-950 border border-slate-800 rounded-3xl max-w-2xl w-full h-[90vh] flex flex-col overflow-hidden shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
-            {/* Modal Header */}
-            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+            {/* Sticky Header */}
+            <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-800 bg-slate-900/95 flex-shrink-0">
               <div className="flex items-center space-x-3">
                 <img
                   src={profile.profileimg || "/media/blank-profile-picture.png"}
@@ -727,166 +1164,58 @@ const handleCameraCapture = async (file) => {
                     e.target.onerror = null;
                     e.target.src = "/media/blank-profile-picture.png";
                   }}
-                  className="w-10 h-10 rounded-full object-cover border border-slate-700"
+                  className="w-8 h-8 rounded-full object-cover border border-slate-700"
                 />
                 <div>
-                  <span className="font-bold text-white text-sm">
-                    @{profile.username}
-                  </span>
+                  <h3 className="text-sm font-bold text-white">
+                    {isSelf ? "My Posts" : `Posts by @${profile.username}`}
+                  </h3>
                   <p className="text-[11px] text-gray-400">
-                    {timeSince(selectedPost.created_at)}
+                    {(posts.length > 0 ? posts : fallbackPost ? [fallbackPost] : []).length}{" "}
+                    {(posts.length > 0 ? posts : fallbackPost ? [fallbackPost] : []).length === 1
+                      ? "post"
+                      : "posts"}{" "}
+                    · Scroll to browse
                   </p>
                 </div>
               </div>
               <button
-                onClick={() => setSelectedPost(null)}
-                className="text-gray-400 hover:text-white p-1 rounded-lg hover:bg-slate-800 transition"
+                onClick={() => setSelectedPostId(null)}
+                className="text-gray-400 hover:text-white px-2.5 py-1 rounded-xl hover:bg-slate-800 transition text-sm font-semibold"
+                title="Close"
               >
                 ✕
               </button>
             </div>
 
-            {/* Post Image */}
-            {selectedPost.image && (
-              <div className="bg-black rounded-2xl overflow-hidden max-h-96 flex items-center justify-center">
-                <img
-                  src={selectedPost.image}
-                  alt="post"
-                  onError={(e) => {
-                    e.target.onerror = null;
-                    e.target.style.display = "none";
+            {/* Scrollable Vertical Feed of All Posts (invisible scrollbar) */}
+            <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-5 [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
+              {(posts.length > 0 ? posts : fallbackPost ? [fallbackPost] : []).map((post) => (
+                <div
+                  key={post.id}
+                  ref={(el) => {
+                    postListRefs.current[post.id] = el;
                   }}
-                  className="w-full object-contain max-h-96"
-                />
-              </div>
-            )}
-
-            {/* Caption */}
-            {selectedPost.caption && (
-              <p className="text-sm text-gray-200 whitespace-pre-line leading-relaxed">
-                {selectedPost.caption}
-              </p>
-            )}
-
-            {/* Like & Comments count */}
-            <div className="flex items-center space-x-6 text-xs text-gray-300 pt-3 border-t border-slate-800">
-              <button
-                onClick={() => handleModalLike(selectedPost.id)}
-                className="flex items-center space-x-1.5 hover:text-rose-400 transition"
-              >
-                <svg
-                  className={`w-5 h-5 ${
-                    selectedPost.is_liked
-                      ? "text-rose-500 fill-rose-500"
-                      : "text-gray-400"
-                  }`}
-                  viewBox="0 0 24 24"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  fill={selectedPost.is_liked ? "currentColor" : "none"}
-                >
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    d="M4.318 6.318a4.5 4.5 0 000 6.364L12 20.364l7.682-7.682a4.5 4.5 0 00-6.364-6.364L12 7.636l-1.318-1.318a4.5 4.5 0 00-6.364 0z"
-                  />
-                </svg>
-                <span
                   className={
-                    selectedPost.is_liked ? "text-rose-400 font-bold" : ""
+                    post.id === selectedPostId
+                      ? "ring-2 ring-teal-500/60 rounded-2xl"
+                      : ""
                   }
                 >
-                  {selectedPost.likes_count || 0} likes
-                </span>
-              </button>
-              <span className="flex items-center space-x-1.5">
-                <svg
-                  className="w-4 h-4 text-teal-400"
-                  fill="none"
-                  stroke="currentColor"
-                  viewBox="0 0 24 24"
-                >
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth="2"
-                    d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z"
+                  <ProfilePostItem
+                    post={post}
+                    profile={profile}
+                    isSelf={isSelf}
+                    initiallyOpenComments={post.id === selectedPostId}
+                    onLikeToggled={handleModalLike}
+                    onCommentAdded={handleModalAddComment}
+                    onReplyAdded={handleModalReplyAdded}
+                    onPostDeleted={handleModalDeletePost}
+                    onShareClick={(p) => setSharePost(p)}
                   />
-                </svg>
-                <span>{selectedPost.comments?.length || 0} comments</span>
-              </span>
-
-              {/* Share Button */}
-              <button
-                onClick={() => setSharePost(selectedPost)}
-                className="flex items-center space-x-2 text-sm text-white hover:text-pink-500 group-hover:scale-110 focus:outline-none transition"
-                title="Share post"
-              >
-            <img
-              src={shareIcon}
-              alt="Share"
-              className="w-5 h-5 object-contain"
-            />
-              </button>
+                </div>
+              ))}
             </div>
-
-            {/* Comments List */}
-            <div className="space-y-2 max-h-48 overflow-y-auto pr-2">
-              {(selectedPost.comments || []).length === 0 ? (
-                <p className="text-xs text-gray-500 py-2">No comments yet.</p>
-              ) : (
-                selectedPost.comments.map((comment) => (
-                  <div
-                    key={comment.id}
-                    className="flex items-start space-x-2.5 text-xs"
-                  >
-                    <img
-                      src={
-                        comment.profileimg || "/media/blank-profile-picture.png"
-                      }
-                      alt={comment.username}
-                      onError={(e) => {
-                        e.target.onerror = null;
-                        e.target.src = "/media/blank-profile-picture.png";
-                      }}
-                      className="w-6 h-6 rounded-full object-cover border border-slate-800 flex-shrink-0"
-                    />
-                    <div className="bg-slate-950/70 border border-slate-800 rounded-xl px-3 py-1.5 flex-1">
-                      <div className="flex items-center justify-between">
-                        <span className="font-semibold text-teal-300">
-                          @{comment.username}
-                        </span>
-                        <span className="text-[10px] text-gray-500">
-                          {timeSince(comment.created_at)}
-                        </span>
-                      </div>
-                      <p className="text-gray-200 mt-0.5">{comment.text}</p>
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-
-            {/* Modal Comment Input */}
-            <form
-              onSubmit={(e) => handleModalAddComment(e, selectedPost.id)}
-              className="flex items-center space-x-2 pt-2"
-            >
-              <input
-                type="text"
-                value={modalCommentText}
-                onChange={(e) => setModalCommentText(e.target.value)}
-                placeholder="Write a comment..."
-                className="flex-1 bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-xs text-white placeholder-gray-500 focus:outline-none focus:border-teal-500"
-              />
-              <button
-                type="submit"
-                disabled={modalSubmittingComment || !modalCommentText.trim()}
-                className="bg-teal-500 hover:bg-teal-600 disabled:opacity-40 text-slate-950 font-bold px-4 py-2 rounded-xl text-xs transition"
-              >
-                {modalSubmittingComment ? "..." : "Reply"}
-              </button>
-            </form>
           </div>
         </div>
       )}

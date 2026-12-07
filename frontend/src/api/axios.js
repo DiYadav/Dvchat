@@ -6,8 +6,10 @@ import {
   clearTokens,
 } from "../auth/TokenService";
 
+const API_BASE_URL = import.meta.env.VITE_API_URL || "/api";
+
 const api = axios.create({
-  baseURL: "http://127.0.0.1:8000/api",
+  baseURL: API_BASE_URL,
 });
 
 // Request Interceptor: Attach JWT Bearer Token
@@ -78,7 +80,7 @@ api.interceptors.response.use(
 
       try {
         const refreshResponse = await axios.post(
-          "http://127.0.0.1:8000/api/users/token/refresh/",
+          `${API_BASE_URL}/users/token/refresh/`,
           { refresh: refreshToken }
         );
 

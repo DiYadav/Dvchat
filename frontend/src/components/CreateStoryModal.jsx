@@ -1,15 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import api from "../api/axios";
 import { STORY_GRADIENTS } from "../utils/storyStorage";
-
-const MAX_MUSIC_SECONDS = 35;
-
-function formatSec(sec) {
-  const s = Math.max(0, Math.floor(sec || 0));
-  const m = Math.floor(s / 60);
-  const rem = s % 60;
-  return `${m}:${rem < 10 ? "0" : ""}${rem}`;
-}
+import LocalMusicPicker, { MAX_MUSIC_SECONDS } from "./LocalMusicPicker";
 
 const CreateStoryModal = ({ isOpen, onClose, onStoryCreated, currentUser }) => {
   const [mode, setMode] = useState("photo"); // "photo" | "text"
@@ -18,65 +10,19 @@ const CreateStoryModal = ({ isOpen, onClose, onStoryCreated, currentUser }) => {
   const [imageFile, setImageFile] = useState(null);
   const [imagePreview, setImagePreview] = useState(null);
 
-  // Local audio music state (up to 35s on image stories)
-  const [audioFile, setAudioFile] = useState(null);
-  const [audioPreviewUrl, setAudioPreviewUrl] = useState(null);
-  const [audioName, setAudioName] = useState("");
-  const [songTotalDuration, setSongTotalDuration] = useState(0);
-  const [audioStart, setAudioStart] = useState(0);
-  const [audioDuration, setAudioDuration] = useState(MAX_MUSIC_SECONDS);
-  const [isPreviewPlaying, setIsPreviewPlaying] = useState(false);
+  const [music, setMusic] = useState({
+    audioFile: null,
+    audioName: "",
+    audioStart: 0,
+    audioDuration: MAX_MUSIC_SECONDS,
+  });
 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
   const fileInputRef = useRef(null);
-  const audioInputRef = useRef(null);
-  const previewAudioRef = useRef(null);
-
-  // Stop preview automatically when reaching audioStart + audioDuration
-  useEffect(() => {
-    const audioEl = previewAudioRef.current;
-    if (!audioEl || !isPreviewPlaying) return;
-
-    const handleTimeUpdate = () => {
-      if (audioEl.currentTime >= audioStart + audioDuration) {
-        audioEl.pause();
-        audioEl.currentTime = audioStart;
-        setIsPreviewPlaying(false);
-      }
-    };
-    const handleEnded = () => setIsPreviewPlaying(false);
-
-    audioEl.addEventListener("timeupdate", handleTimeUpdate);
-    audioEl.addEventListener("ended", handleEnded);
-    return () => {
-      audioEl.removeEventListener("timeupdate", handleTimeUpdate);
-      audioEl.removeEventListener("ended", handleEnded);
-    };
-  }, [isPreviewPlaying, audioStart, audioDuration]);
 
   if (!isOpen) return null;
-
-  const stopPreviewAudio = () => {
-    if (previewAudioRef.current) {
-      previewAudioRef.current.pause();
-      previewAudioRef.current.currentTime = 0;
-    }
-    setIsPreviewPlaying(false);
-  };
-
-  const handleRemoveAudio = () => {
-    stopPreviewAudio();
-    setAudioFile(null);
-    if (audioPreviewUrl) URL.revokeObjectURL(audioPreviewUrl);
-    setAudioPreviewUrl(null);
-    setAudioName("");
-    setSongTotalDuration(0);
-    setAudioStart(0);
-    setAudioDuration(MAX_MUSIC_SECONDS);
-    if (audioInputRef.current) audioInputRef.current.value = "";
-  };
 
   const handleRemoveImage = () => {
     setImageFile(null);
@@ -88,7 +34,12 @@ const CreateStoryModal = ({ isOpen, onClose, onStoryCreated, currentUser }) => {
   const resetForm = () => {
     setText("");
     handleRemoveImage();
-    handleRemoveAudio();
+    setMusic({
+      audioFile: null,
+      audioName: "",
+      audioStart: 0,
+      audioDuration: MAX_MUSIC_SECONDS,
+    });
     setError("");
   };
 
@@ -110,64 +61,6 @@ const CreateStoryModal = ({ isOpen, onClose, onStoryCreated, currentUser }) => {
     setError("");
   };
 
-  const handleAudioChange = (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    const lower = file.name.toLowerCase();
-    const isAudio =
-      file.type.startsWith("audio/") ||
-      [".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac", ".webm", ".opus"].some((ext) =>
-        lower.endsWith(ext)
-      );
-    if (!isAudio) {
-      setError("Please choose a valid song/audio file (MP3, WAV, M4A, AAC, OGG, FLAC).");
-      return;
-    }
-
-    stopPreviewAudio();
-    if (audioPreviewUrl) URL.revokeObjectURL(audioPreviewUrl);
-
-    const url = URL.createObjectURL(file);
-    const cleanName = file.name.replace(/\.[^/.]+$/, "");
-    setAudioFile(file);
-    setAudioPreviewUrl(url);
-    setAudioName(cleanName.slice(0, 120));
-    setAudioStart(0);
-    setAudioDuration(MAX_MUSIC_SECONDS);
-    setSongTotalDuration(0);
-    setError("");
-  };
-
-  const handleAudioMetadata = () => {
-    const el = previewAudioRef.current;
-    if (!el || !isFinite(el.duration) || el.duration <= 0) return;
-    const total = Math.floor(el.duration);
-    setSongTotalDuration(total);
-    setAudioStart(0);
-    setAudioDuration(Math.max(1, Math.min(MAX_MUSIC_SECONDS, total)));
-  };
-
-  const togglePreviewPlay = () => {
-    const el = previewAudioRef.current;
-    if (!el) return;
-    if (isPreviewPlaying) {
-      el.pause();
-      setIsPreviewPlaying(false);
-    } else {
-      el.currentTime = audioStart;
-      el.play()
-        .then(() => setIsPreviewPlaying(true))
-        .catch((err) => console.error("Audio preview error:", err));
-    }
-  };
-
-  const maxClipDuration =
-    songTotalDuration > 0 ? Math.max(1, Math.min(MAX_MUSIC_SECONDS, songTotalDuration)) : MAX_MUSIC_SECONDS;
-  const effectiveClipDuration = Math.min(audioDuration, maxClipDuration);
-  const maxStartOffset =
-    songTotalDuration > effectiveClipDuration ? Math.max(0, songTotalDuration - effectiveClipDuration) : 0;
-
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (!currentUser) {
@@ -186,18 +79,17 @@ const CreateStoryModal = ({ isOpen, onClose, onStoryCreated, currentUser }) => {
     try {
       setSaving(true);
       setError("");
-      stopPreviewAudio();
 
       const formData = new FormData();
       formData.append("text", text.trim());
       formData.append("gradient_id", selectedGradient.id);
       if (mode === "photo" && imageFile) {
         formData.append("image", imageFile);
-        if (audioFile) {
-          const clampedDuration = Math.max(1, Math.min(MAX_MUSIC_SECONDS, effectiveClipDuration));
-          formData.append("audio", audioFile);
-          formData.append("audio_name", audioName.trim() || "Story Song");
-          formData.append("audio_start", String(audioStart));
+        if (music.audioFile) {
+          const clampedDuration = Math.max(1, Math.min(MAX_MUSIC_SECONDS, music.audioDuration));
+          formData.append("audio", music.audioFile);
+          formData.append("audio_name", music.audioName.trim() || "Story Song");
+          formData.append("audio_start", String(music.audioStart));
           formData.append("audio_duration", String(clampedDuration));
         }
       }
@@ -269,7 +161,6 @@ const CreateStoryModal = ({ isOpen, onClose, onStoryCreated, currentUser }) => {
           <button
             type="button"
             onClick={() => {
-              stopPreviewAudio();
               setMode("text");
               setError("");
             }}
@@ -300,14 +191,14 @@ const CreateStoryModal = ({ isOpen, onClose, onStoryCreated, currentUser }) => {
                     alt="Story preview"
                     className="w-full h-full object-contain bg-black"
                   />
-                  {audioFile && (
+                  {music.audioFile && (
                     <div className="absolute top-2.5 left-2.5 bg-black/70 backdrop-blur-sm border border-white/15 px-2.5 py-1 rounded-full flex items-center space-x-1.5 max-w-[75%]">
                       <span className="text-teal-400 text-xs">🎵</span>
                       <span className="text-[11px] text-white font-medium truncate">
-                        {audioName || audioFile.name}
+                        {music.audioName || music.audioFile.name}
                       </span>
                       <span className="text-[10px] text-teal-300 flex-shrink-0">
-                        {effectiveClipDuration}s
+                        {music.audioDuration}s
                       </span>
                     </div>
                   )}
@@ -362,136 +253,15 @@ const CreateStoryModal = ({ isOpen, onClose, onStoryCreated, currentUser }) => {
 
           {/* Local Music Attachment (Photo Story only, 35s max) */}
           {mode === "photo" && (
-            <div className="bg-slate-950 border border-slate-800 rounded-xl p-3.5 space-y-3">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center space-x-2">
-                  <svg className="w-4 h-4 text-teal-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 19V6l12-3v13M9 19c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zm12-3c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zM9 10l12-3" />
-                  </svg>
-                  <span className="text-xs font-semibold text-white">Add Music from Device</span>
-                  <span className="text-[10px] text-teal-400 bg-teal-500/10 px-1.5 py-0.5 rounded-full">
-                    Max 35s
-                  </span>
-                </div>
-
-                {!audioFile ? (
-                  <label
-                    htmlFor="story-audio-input"
-                    className="cursor-pointer text-[11px] font-semibold bg-slate-800 hover:bg-teal-500 hover:text-slate-950 text-teal-400 px-2.5 py-1 rounded-lg border border-teal-500/30 transition"
-                  >
-                    Choose Song
-                  </label>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={handleRemoveAudio}
-                    className="text-[11px] text-red-400 hover:text-red-300 font-medium transition"
-                  >
-                    Remove
-                  </button>
-                )}
-
-                <input
-                  id="story-audio-input"
-                  ref={audioInputRef}
-                  type="file"
-                  accept="audio/*,.mp3,.wav,.m4a,.aac,.ogg,.flac"
-                  onChange={handleAudioChange}
-                  className="hidden"
-                />
-              </div>
-
-              {audioFile && (
-                <div className="space-y-2.5 pt-1 border-t border-slate-800/80">
-                  <audio
-                    ref={previewAudioRef}
-                    src={audioPreviewUrl || undefined}
-                    onLoadedMetadata={handleAudioMetadata}
-                    className="hidden"
-                  />
-
-                  <div className="flex items-center space-x-2">
-                    <button
-                      type="button"
-                      onClick={togglePreviewPlay}
-                      className="w-8 h-8 rounded-full bg-teal-500 hover:bg-teal-400 text-slate-950 flex items-center justify-center flex-shrink-0 transition"
-                      title={isPreviewPlaying ? "Pause preview" : "Preview clip"}
-                    >
-                      {isPreviewPlaying ? (
-                        <svg className="w-4 h-4" fill="currentColor" viewBox="0 0 24 24">
-                          <path d="M6 5h4v14H6zm8 0h4v14h-4z" />
-                        </svg>
-                      ) : (
-                        <svg className="w-4 h-4 ml-0.5" fill="currentColor" viewBox="0 0 24 24">
-                          <path d="M8 5v14l11-7z" />
-                        </svg>
-                      )}
-                    </button>
-                    <input
-                      type="text"
-                      value={audioName}
-                      onChange={(e) => setAudioName(e.target.value)}
-                      maxLength={120}
-                      placeholder="Song name..."
-                      className="flex-1 bg-slate-900 border border-slate-800 text-white rounded-lg px-2.5 py-1 text-xs focus:outline-none focus:border-teal-500"
-                    />
-                    {songTotalDuration > 0 && (
-                      <span className="text-[10px] text-gray-400 flex-shrink-0">
-                        {formatSec(songTotalDuration)}
-                      </span>
-                    )}
-                  </div>
-
-                  {/* Start offset selector */}
-                  {maxStartOffset > 0 && (
-                    <div className="space-y-1">
-                      <div className="flex justify-between text-[11px] text-gray-400">
-                        <span>Start from: <strong className="text-teal-300">{formatSec(audioStart)}</strong></span>
-                        <span>Ends at: <strong className="text-gray-200">{formatSec(audioStart + effectiveClipDuration)}</strong></span>
-                      </div>
-                      <input
-                        type="range"
-                        min={0}
-                        max={maxStartOffset}
-                        step={1}
-                        value={Math.min(audioStart, maxStartOffset)}
-                        onChange={(e) => {
-                          const val = Number(e.target.value);
-                          setAudioStart(val);
-                          if (isPreviewPlaying && previewAudioRef.current) {
-                            previewAudioRef.current.currentTime = val;
-                          }
-                        }}
-                        className="w-full accent-teal-500 cursor-pointer"
-                      />
-                    </div>
-                  )}
-
-                  {/* Duration slider (strictly capped at 35s) */}
-                  <div className="space-y-1">
-                    <div className="flex justify-between text-[11px] text-gray-400">
-                      <span>Clip length (max 35s)</span>
-                      <strong className="text-teal-300">{effectiveClipDuration}s</strong>
-                    </div>
-                    <input
-                      type="range"
-                      min={1}
-                      max={maxClipDuration}
-                      step={1}
-                      value={effectiveClipDuration}
-                      onChange={(e) => {
-                        const nextDur = Math.min(MAX_MUSIC_SECONDS, Number(e.target.value));
-                        setAudioDuration(nextDur);
-                        if (songTotalDuration > 0 && audioStart + nextDur > songTotalDuration) {
-                          setAudioStart(Math.max(0, songTotalDuration - nextDur));
-                        }
-                      }}
-                      className="w-full accent-teal-500 cursor-pointer"
-                    />
-                  </div>
-                </div>
-              )}
-            </div>
+            <LocalMusicPicker
+              inputId="story-audio-input"
+              audioFile={music.audioFile}
+              audioName={music.audioName}
+              audioStart={music.audioStart}
+              audioDuration={music.audioDuration}
+              onChange={setMusic}
+              onError={setError}
+            />
           )}
 
           {/* Gradient Picker for Text Story */}

@@ -10,6 +10,7 @@ const Settings = () => {
   // Profile Form state
   const [bio, setBio] = useState("");
   const [location, setLocation] = useState("");
+  const [phoneNumber, setPhoneNumber] = useState("");
   const [profileImageFile, setProfileImageFile] = useState(null);
   const [profileImagePreview, setProfileImagePreview] = useState(null);
   const [profileMsg, setProfileMsg] = useState("");
@@ -54,6 +55,7 @@ const Settings = () => {
         setCurrentUser(u);
         setBio(u.bio || "");
         setLocation(u.location || "");
+        setPhoneNumber(u.phone_number || "");
         setProfileImagePreview(u.profileimg || null);
         setIsPrivate(u.is_private || false);
       }
@@ -173,6 +175,7 @@ const Settings = () => {
       const formData = new FormData();
       formData.append("bio", bio);
       formData.append("location", location);
+      formData.append("phone_number", phoneNumber.trim());
       if (profileImageFile) {
         formData.append("profileimg", profileImageFile);
       }
@@ -184,10 +187,12 @@ const Settings = () => {
       if (res.data?.status === "success") {
         setProfileMsg("Profile updated successfully!");
         setCurrentUser(res.data.data);
+        setPhoneNumber(res.data.data?.phone_number || "");
       }
     } catch (err) {
       console.error("Profile update failed:", err);
-      setProfileMsg("Failed to update profile. Please try again.");
+      const phoneErr = err.response?.data?.errors?.phone_number?.[0];
+      setProfileMsg(phoneErr || "Failed to update profile. Please try again.");
     } finally {
       setProfileLoading(false);
     }
@@ -473,6 +478,33 @@ const Settings = () => {
                   disabled
                   className="w-full bg-slate-950/50 border border-slate-800 text-gray-400 rounded-xl px-4 py-2.5 text-sm cursor-not-allowed"
                 />
+              </div>
+
+              {/* Email & Recovery Phone Number */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-semibold text-gray-400 mb-1.5 uppercase">
+                    Recovery Email
+                  </label>
+                  <input
+                    type="email"
+                    value={currentUser?.email || ""}
+                    disabled
+                    className="w-full bg-slate-950/50 border border-slate-800 text-gray-400 rounded-xl px-4 py-2.5 text-sm cursor-not-allowed"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-gray-400 mb-1.5 uppercase">
+                    Recovery Phone Number
+                  </label>
+                  <input
+                    type="tel"
+                    value={phoneNumber}
+                    onChange={(e) => setPhoneNumber(e.target.value)}
+                    placeholder="+91 9876543210"
+                    className="w-full bg-slate-950 border border-slate-800 text-white rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:border-teal-500 transition"
+                  />
+                </div>
               </div>
 
               {/* Bio */}

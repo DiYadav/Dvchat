@@ -7,6 +7,7 @@ function Register() {
 
   const [username, setUsername] = useState("");
   const [email, setEmail] = useState("");
+  const [phoneNumber, setPhoneNumber] = useState("");
   const [password1, setPassword1] = useState("");
   const [password2, setPassword2] = useState("");
 
@@ -123,6 +124,7 @@ function Register() {
       const payload = {
         username: username.trim(),
         email: email.trim(),
+        phone_number: phoneNumber.trim(),
         password1,
         password2,
       };
@@ -218,6 +220,20 @@ function Register() {
               onChange={(e) => setEmail(e.target.value)}
               className="w-full px-4 py-2 bg-slate-950 border border-slate-800 rounded-xl text-white text-sm placeholder-gray-500 focus:outline-none focus:border-teal-500 transition"
               required
+            />
+          </div>
+
+          {/* Phone Number (Optional, for recovery) */}
+          <div>
+            <label className="block text-xs font-medium text-gray-400 mb-1 uppercase tracking-wider">
+              Phone Number <span className="text-gray-500 normal-case">(optional, for password recovery)</span>
+            </label>
+            <input
+              type="tel"
+              placeholder="+91 9876543210"
+              value={phoneNumber}
+              onChange={(e) => setPhoneNumber(e.target.value)}
+              className="w-full px-4 py-2 bg-slate-950 border border-slate-800 rounded-xl text-white text-sm placeholder-gray-500 focus:outline-none focus:border-teal-500 transition"
             />
           </div>
 

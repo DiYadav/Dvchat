@@ -12,6 +12,7 @@ export default defineConfig({
     port: 5173,
     host: true,
     proxy: {
+      '/api': 'http://127.0.0.1:8000',
       '/media': 'http://127.0.0.1:8000',
       '/static': 'http://127.0.0.1:8000',
     },

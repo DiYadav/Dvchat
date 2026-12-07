@@ -18,7 +18,7 @@ function Login() {
     setMessage("");
 
     if (!username.trim() || !password) {
-      setMessage("Please enter username and password.");
+      setMessOage("Please enter username and password.");
       return;
     }
 
@@ -119,9 +119,17 @@ function Login() {
 
             {/* Password Input */}
             <div>
-              <label className="block text-xs font-medium text-gray-400 mb-1.5 uppercase tracking-wider">
-                Password
-              </label>
+              <div className="flex items-center justify-between mb-1.5">
+                <label className="block text-xs font-medium text-gray-400 uppercase tracking-wider">
+                  Password
+                </label>
+                <Link
+                  to="/forgot-password"
+                  className="text-xs text-teal-400 hover:text-teal-300 font-medium transition"
+                >
+                  Forgot password?
+                </Link>
+              </div>
               <div className="relative">
                 <span className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-gray-400">
                   <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">

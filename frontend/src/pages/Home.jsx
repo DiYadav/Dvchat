@@ -1,9 +1,12 @@
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import api from "../api/axios";
 import Navbar from "../components/Navbar";
 import CreatePostModal from "../components/CreatePostModal";
 import SharePostModal from "../components/SharePostModal";
+import StoriesBar from "../components/StoriesBar";
+import PostMediaViewer from "../components/PostMediaViewer";
+import InFeedSuggestionsStrip from "../components/InFeedSuggestionsStrip";
 import shareIcon from "../assets/shareImage.png";
 
 function timeSince(dateString) {
@@ -308,21 +311,8 @@ function PostCard({
         </div>
       )}
 
-      {/* Post Image */}
-      {post.image && (
-        <div className="bg-black max-h-[500px] overflow-hidden flex items-center justify-center">
-          <img
-            src={post.image}
-            alt="Post content"
-            onError={(e) => {
-              e.target.onerror = null;
-              e.target.style.display = "none";
-            }}
-            className="w-full object-contain max-h-[500px]"
-            loading="lazy"
-          />
-        </div>
-      )}
+      {/* Post Image / Video / Music */}
+      <PostMediaViewer post={post} maxHeightClass="max-h-[500px]" />
 
       {/* Action Bar (Like, Comment, Count) */}
       <div className="px-5 py-3 border-t border-slate-800/60">
@@ -450,6 +440,7 @@ function Home() {
   const [currentUser, setCurrentUser] = useState(null);
   const [loading, setLoading] = useState(true);
   const [suggestionsRefreshing, setSuggestionsRefreshing] = useState(false);
+  const [storiesRefreshKey, setStoriesRefreshKey] = useState(0);
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [inlineCaption, setInlineCaption] = useState("");
   const [searchParams] = useSearchParams();
@@ -459,24 +450,40 @@ function Home() {
   const highlightCommentId = searchParams.get("highlightComment")
     ? parseInt(searchParams.get("highlightComment"))
     : null;
+  const fromChat = searchParams.get("from") === "chat";
   const [highlightedPostId, setHighlightedPostId] = useState(null);
+  const [suggestionSeed, setSuggestionSeed] = useState(() => Math.random());
   const postRefs = useRef({});
 
   const loadData = async () => {
     try {
       setLoading(true);
+      const postsParams = fromChat || highlightPostId ? { include_public: "1" } : {};
       const [profileRes, postsRes, suggestionsRes] = await Promise.all([
         api.get("/accounts/profile/"),
-        api.get("/accounts/posts/"),
+        api.get("/accounts/posts/", { params: postsParams }),
         api.get("/accounts/suggestions/"),
       ]);
 
       if (profileRes.data?.data) {
         setCurrentUser(profileRes.data.data);
       }
-      if (postsRes.data?.data) {
-        setPosts(postsRes.data.data);
+
+      let feedPosts = postsRes.data?.data || [];
+      // If opened directly from chat and the shared post isn't in the feed yet, fetch & place it first
+      if (highlightPostId && !feedPosts.some((p) => p.id === highlightPostId)) {
+        try {
+          const singleRes = await api.get(`/accounts/posts/${highlightPostId}/`);
+          if (singleRes.data?.data) {
+            feedPosts = [singleRes.data.data, ...feedPosts];
+          }
+        } catch (singleErr) {
+          console.error("Failed to fetch shared post:", singleErr);
+        }
       }
+      setPosts(feedPosts);
+      setSuggestionSeed(Math.random());
+
       if (suggestionsRes.data?.data) {
         setSuggestions(suggestionsRes.data.data);
       }
@@ -503,7 +510,31 @@ function Home() {
 
   useEffect(() => {
     loadData();
-  }, []);
+  }, [highlightPostId, fromChat]);
+
+  // Randomize in-between-post suggestion strip positions once per feed load
+  const suggestionAfterIndices = useMemo(() => {
+    const indices = new Set();
+    if (!suggestions.length || posts.length === 0) return indices;
+    if (posts.length === 1) {
+      indices.add(0);
+      return indices;
+    }
+    const maxFirst = Math.min(2, posts.length - 2);
+    const firstSlot = Math.floor(suggestionSeed * (maxFirst + 1));
+    indices.add(firstSlot);
+
+    if (posts.length >= 7) {
+      const minSecond = Math.max(firstSlot + 3, 4);
+      const maxSecond = Math.min(posts.length - 2, 7);
+      if (maxSecond >= minSecond) {
+        const secondFrac = (suggestionSeed * 7.13) % 1;
+        const secondSlot = minSecond + Math.floor(secondFrac * (maxSecond - minSecond + 1));
+        indices.add(secondSlot);
+      }
+    }
+    return indices;
+  }, [posts.length, suggestions.length, suggestionSeed]);
 
   // Scroll to and highlight post from notification click
   useEffect(() => {
@@ -583,11 +614,12 @@ function Home() {
         setTimeout(() => {
           setSuggestions((prev) => prev.filter((u) => u.id !== userId));
         }, 1200);
-        // Refresh feed so newly followed user's posts show up if auto-accepted
+        // Refresh feed & stories so newly followed user's posts/stories show up if auto-accepted
         const feedRes = await api.get("/accounts/posts/");
         if (feedRes.data?.data) {
           setPosts(feedRes.data.data);
         }
+        setStoriesRefreshKey((k) => k + 1);
       }
     } catch (err) {
       console.error("Follow error:", err);
@@ -605,48 +637,11 @@ function Home() {
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
           {/* Main Feed Column */}
           <div className="lg:col-span-8 space-y-6">
-            {/* Quick Create Post Box */}
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 shadow-lg">
-              <div className="flex items-center space-x-3">
-                <img
-                  src={
-                    currentUser?.profileimg ||
-                    "/media/blank-profile-picture.png"
-                  }
-                  alt="avatar"
-                  onError={(e) => {
-                    e.target.onerror = null;
-                    e.target.src = "/media/blank-profile-picture.png";
-                  }}
-                  className="w-10 h-10 rounded-full object-cover border border-slate-700"
-                />
-                <button
-                  onClick={() => setIsCreateModalOpen(true)}
-                  className="flex-1 text-left bg-slate-950 border border-slate-800 text-gray-400 hover:text-gray-200 px-4 py-2.5 rounded-xl text-sm hover:border-slate-700 transition"
-                >
-                  Share something new, {currentUser?.username || "friend"}...
-                </button>
-                <button
-                  onClick={() => setIsCreateModalOpen(true)}
-                  className="bg-gradient-to-r from-teal-500 to-emerald-600 hover:from-teal-600 hover:to-emerald-700 text-white p-2.5 rounded-xl transition shadow-md shadow-teal-500/10"
-                  title="Attach Photo / Create Post"
-                >
-                  <svg
-                    className="w-5 h-5"
-                    fill="none"
-                    stroke="currentColor"
-                    viewBox="0 0 24 24"
-                  >
-                    <path
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      strokeWidth="2"
-                      d="M12 4v16m8-8H4"
-                    />
-                  </svg>
-                </button>
-              </div>
-            </div>
+            {/* Horizontal Stories Strip (replaces Quick Create Post Box) */}
+            <StoriesBar
+              currentUser={currentUser}
+              refreshTrigger={storiesRefreshKey}
+            />
 
             {/* Posts List */}
             {loading ? (
@@ -688,28 +683,38 @@ function Home() {
                 </button>
               </div>
             ) : (
-              posts.map((post) => (
-                <div
-                  key={post.id}
-                  ref={(el) => {
-                    postRefs.current[post.id] = el;
-                  }}
-                  className={
-                    highlightedPostId === post.id
-                      ? "ring-2 ring-teal-400 rounded-2xl transition-all duration-500"
-                      : ""
-                  }
-                >
-                  <PostCard
-                    post={post}
-                    currentUser={currentUser}
-                    onLikeToggled={handleLikeToggled}
-                    onCommentAdded={handleCommentAdded}
-                    onPostDeleted={handlePostDeleted}
-                    highlightCommentId={
-                      highlightedPostId === post.id ? highlightCommentId : null
+              posts.map((post, idx) => (
+                <div key={post.id} className="space-y-6">
+                  <div
+                    ref={(el) => {
+                      postRefs.current[post.id] = el;
+                    }}
+                    className={
+                      highlightedPostId === post.id
+                        ? "ring-2 ring-teal-400 rounded-2xl transition-all duration-500"
+                        : ""
                     }
-                  />
+                  >
+                    <PostCard
+                      post={post}
+                      currentUser={currentUser}
+                      onLikeToggled={handleLikeToggled}
+                      onCommentAdded={handleCommentAdded}
+                      onPostDeleted={handlePostDeleted}
+                      highlightCommentId={
+                        highlightedPostId === post.id ? highlightCommentId : null
+                      }
+                    />
+                  </div>
+
+                  {suggestionAfterIndices.has(idx) && (
+                    <InFeedSuggestionsStrip
+                      suggestions={suggestions}
+                      onFollowUser={handleFollowUser}
+                      onRefresh={loadSuggestions}
+                      refreshing={suggestionsRefreshing}
+                    />
+                  )}
                 </div>
               ))
             )}

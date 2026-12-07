@@ -19,64 +19,195 @@ function timeSince(dateString) {
   return "just now";
 }
 
+function formatLastActive(otherUser) {
+  if (!otherUser) return "";
+  if (otherUser.is_online) return "Active Now";
+  if (!otherUser.last_active) return "Offline";
+  const seconds = Math.floor((Date.now() - new Date(otherUser.last_active).getTime()) / 1000);
+  if (seconds < 60) return "Active Now";
+  const mins = Math.floor(seconds / 60);
+  if (mins < 60) return `Last seen ${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `Last seen ${hrs}h ago`;
+  const days = Math.floor(hrs / 24);
+  if (days === 1) return "Last seen yesterday";
+  if (days < 7) return `Last seen ${days}d ago`;
+  return `Last seen ${new Date(otherUser.last_active).toLocaleDateString()}`;
+}
+
 /**
- * Shared-post card shown inside a chat bubble.
- * Accepts username + postId extracted from EITHER link format:
- *   old: /profile/username/post/42
- *   new: /profile/username?post=42
- * Always navigates to /profile/username?post=42 so Profile auto-opens the modal.
+ * WhatsApp-style delivery & read receipt ticks:
+ * - Single gray tick: sent, not yet delivered/opened on receiver's app
+ * - Double white/gray tick: delivered / app or inbox opened, not yet read in chat
+ * - Blue double tick: read by receiver in the chat thread
  */
-function SharedPostCard({ username, postId, isMe }) {
-  const to = `/profile/${username}?post=${postId}`;
-  return (
-    <Link
-      to={to}
-      className={`flex items-center space-x-2 mt-2 px-3 py-2.5 rounded-xl border transition hover:opacity-90 ${
-        isMe
-          ? "bg-white/10 border-white/20 hover:bg-white/20"
-          : "bg-slate-700/60 border-slate-600 hover:bg-slate-700"
-      }`}
-    >
-      <div className="w-7 h-7 rounded-lg bg-teal-500/20 flex items-center justify-center flex-shrink-0">
-        <svg className="w-4 h-4 text-teal-300" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2"
-            d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
-        </svg>
-      </div>
-      <div className="flex-1 min-w-0">
-        <p className="text-xs font-semibold text-teal-300">View Shared Post</p>
-        <p className="text-[10px] text-gray-400 truncate">@{username}&apos;s post</p>
-      </div>
-      <svg className="w-3.5 h-3.5 text-teal-400 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M9 5l7 7-7 7" />
+function MessageTickStatus({ isDelivered, isRead }) {
+  if (isRead) {
+    return (
+      <svg
+        className="w-4 h-4 text-sky-400 inline-block flex-shrink-0"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        title="Read"
+      >
+        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.2" d="M2 13l4 4L15 7" />
+        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.2" d="M9 13l4 4L22 7" />
       </svg>
-    </Link>
+    );
+  }
+
+  if (isDelivered) {
+    return (
+      <svg
+        className="w-4 h-4 text-gray-300 inline-block flex-shrink-0"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        title="Delivered"
+      >
+        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M2 13l4 4L15 7" />
+        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 13l4 4L22 7" />
+      </svg>
+    );
+  }
+
+  return (
+    <svg
+      className="w-3.5 h-3.5 text-gray-400 inline-block flex-shrink-0"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      title="Sent (not seen yet)"
+    >
+      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.2" d="M5 13l4 4L19 7" />
+    </svg>
   );
 }
 
-function renderMessageText(text, isMe) {
-  if (!text) return null;
-  // Format A (old):  /profile/username/post/42
-  const matchOld = text.match(/\uD83D\uDD17 \[View Post\]\/profile\/([^/\s\n]+)\/post\/(\d+)/);
-  // Format B (new):  /profile/username?post=42
-  const matchNew = text.match(/\uD83D\uDD17 \[View Post\]\/profile\/([^?\s\n]+)\?post=(\d+)/);
-  const m = matchOld || matchNew;
+/**
+ * Renders the exact shared post content (image / video / caption / author) directly
+ * inside the chat bubble rather than a link. Clicking opens that post directly
+ * inside the scrollable Home feed so the user can continue scrolling other posts.
+ */
+function SharedPostContentCard({ sharedPost, isMe }) {
+  const navigate = useNavigate();
 
-  if (!m) {
-    return <p className="whitespace-pre-line leading-relaxed text-sm">{text}</p>;
-  }
-
-  const username = m[1];
-  const postId   = m[2];
-  const displayText = text.replace(/\n?\uD83D\uDD17 \[View Post\][^\n]+/, "").trim();
+  const handleOpenPost = () => {
+    navigate(`/home?highlightPost=${sharedPost.id}&from=chat`);
+  };
 
   return (
-    <div>
-      {displayText && (
-        <p className="whitespace-pre-line leading-relaxed text-sm mb-1">{displayText}</p>
+    <div
+      onClick={handleOpenPost}
+      role="button"
+      tabIndex={0}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          handleOpenPost();
+        }
+      }}
+      className={`mt-1 w-64 sm:w-72 rounded-2xl overflow-hidden border cursor-pointer transition hover:opacity-95 ${
+        isMe
+          ? "bg-slate-950/60 border-white/20"
+          : "bg-slate-900/90 border-slate-700"
+      }`}
+    >
+      {/* Original Post Author Header */}
+      <div className="flex items-center space-x-2 px-3 py-2 border-b border-white/10">
+        <img
+          src={sharedPost.author_profileimg || "/media/blank-profile-picture.png"}
+          alt={sharedPost.author}
+          onError={(e) => {
+            e.target.onerror = null;
+            e.target.src = "/media/blank-profile-picture.png";
+          }}
+          className="w-6 h-6 rounded-full object-cover border border-slate-700 flex-shrink-0"
+        />
+        <span className="text-xs font-bold text-white truncate">
+          @{sharedPost.author}
+        </span>
+      </div>
+
+      {/* Exact Media Content (Video or Image) */}
+      {sharedPost.video ? (
+        <div className="relative bg-black max-h-56 overflow-hidden flex items-center justify-center">
+          <video
+            src={sharedPost.video}
+            muted
+            playsInline
+            preload="metadata"
+            className="w-full max-h-56 object-cover"
+          />
+          <div className="absolute inset-0 flex items-center justify-center bg-black/25">
+            <div className="w-10 h-10 rounded-full bg-black/70 border border-white/25 flex items-center justify-center text-white">
+              <svg className="w-5 h-5 ml-0.5" fill="currentColor" viewBox="0 0 24 24">
+                <path d="M8 5v14l11-7z" />
+              </svg>
+            </div>
+          </div>
+          {sharedPost.video_duration > 0 && (
+            <span className="absolute bottom-2 right-2 bg-black/70 text-teal-300 text-[10px] font-semibold px-2 py-0.5 rounded-full">
+              {Math.round(sharedPost.video_duration)}s
+            </span>
+          )}
+        </div>
+      ) : sharedPost.image ? (
+        <div className="relative bg-black max-h-56 overflow-hidden flex items-center justify-center">
+          <img
+            src={sharedPost.image}
+            alt={sharedPost.caption || "Shared post"}
+            onError={(e) => {
+              e.target.onerror = null;
+              e.target.style.display = "none";
+            }}
+            className="w-full max-h-56 object-cover"
+          />
+          {sharedPost.audio && (
+            <span className="absolute bottom-2 right-2 bg-black/75 text-teal-300 text-[10px] px-2 py-0.5 rounded-full border border-white/15">
+              🎵 {sharedPost.audio_name || "Music"}
+            </span>
+          )}
+        </div>
+      ) : null}
+
+      {/* Caption */}
+      {sharedPost.caption && (
+        <p className="px-3 py-2 text-xs text-gray-200 line-clamp-3 whitespace-pre-line leading-relaxed">
+          {sharedPost.caption}
+        </p>
       )}
-      <SharedPostCard username={username} postId={postId} isMe={isMe} />
     </div>
+  );
+}
+
+function cleanMessageNote(text, hasSharedPost) {
+  if (!text) return "";
+  if (!hasSharedPost) return text;
+
+  // Strip legacy share-link formatting if viewing an older shared message
+  const noteMatch = text.match(/\n\uD83D\uDCAC\s*(.+)/);
+  if (text.includes("[View Post]")) {
+    return noteMatch ? noteMatch[1].trim() : "";
+  }
+  return text;
+}
+
+function renderMessageContent(msg, isMe) {
+  const noteText = cleanMessageNote(msg.text, Boolean(msg.shared_post));
+
+  return (
+    <>
+      {msg.shared_post && (
+        <SharedPostContentCard sharedPost={msg.shared_post} isMe={isMe} />
+      )}
+      {noteText && (
+        <p className={`whitespace-pre-line leading-relaxed text-sm ${msg.shared_post ? "mt-2" : ""}`}>
+          {noteText}
+        </p>
+      )}
+    </>
   );
 }
 const Chat = () => {
@@ -116,12 +247,17 @@ const Chat = () => {
       .catch((err) => console.error(err));
   }, []);
 
-  // Fetch conversations
+  // Fetch conversations and refresh activeConversation metadata (unread, last_active, is_online)
   const fetchConversations = async () => {
     try {
       const res = await api.get("/chats/conversations/");
       if (res.data?.data) {
         setConversations(res.data.data);
+        setActiveConversation((prev) => {
+          if (!prev) return prev;
+          const updated = res.data.data.find((c) => c.id === prev.id);
+          return updated || prev;
+        });
         return res.data.data;
       }
     } catch (err) {
@@ -164,11 +300,12 @@ const Chat = () => {
     initChat();
   }, [targetUserId, targetConversationId]);
 
-  // Fetch messages for active conversation
+  // Fetch messages for active conversation (avoid marking read when tab is hidden)
   const fetchMessages = async (conversationId) => {
     if (!conversationId) return;
     try {
-      const res = await api.get(`/chats/conversations/${conversationId}/messages/`);
+      const markReadParam = document.hidden ? "?mark_read=0" : "";
+      const res = await api.get(`/chats/conversations/${conversationId}/messages/${markReadParam}`);
       if (res.data?.data) {
         setMessages(res.data.data);
       }
@@ -183,7 +320,7 @@ const Chat = () => {
     }
   }, [activeConversation?.id]);
 
-  // Periodic polling for incoming messages (every 3.5 seconds)
+  // Periodic polling for incoming messages & receipt ticks (every 3.5 seconds)
   useEffect(() => {
     if (!activeConversation) return;
 
@@ -192,7 +329,18 @@ const Chat = () => {
       fetchConversations();
     }, 3500);
 
-    return () => clearInterval(interval);
+    const handleVisibility = () => {
+      if (!document.hidden) {
+        fetchMessages(activeConversation.id);
+        fetchConversations();
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibility);
+
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener("visibilitychange", handleVisibility);
+    };
   }, [activeConversation?.id]);
 
   // Send message
@@ -288,28 +436,40 @@ const Chat = () => {
                           : "hover:bg-slate-900/80"
                       }`}
                     >
-                      <img
-                        src={other?.profileimg || "/media/blank-profile-picture.png"}
-                        alt={other?.username || "user"}
-                        onError={(e) => {
-                          e.target.onerror = null;
-                          e.target.src = "/media/blank-profile-picture.png";
-                        }}
-                        className="w-12 h-12 rounded-2xl object-cover border border-slate-700 flex-shrink-0"
-                      />
+                      <div className="relative flex-shrink-0">
+                        <img
+                          src={other?.profileimg || "/media/blank-profile-picture.png"}
+                          alt={other?.username || "user"}
+                          onError={(e) => {
+                            e.target.onerror = null;
+                            e.target.src = "/media/blank-profile-picture.png";
+                          }}
+                          className="w-12 h-12 rounded-2xl object-cover border border-slate-700"
+                        />
+                        {other?.is_online && (
+                          <span
+                            className="absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full bg-emerald-400 border-2 border-slate-950"
+                            title="Active Now"
+                          />
+                        )}
+                      </div>
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center justify-between">
                           <p className="text-sm font-bold text-white truncate">
                             @{other?.username || "unknown"}
                           </p>
-                          {convo.last_message && (
+                          {convo.last_message ? (
                             <span className="text-[10px] text-gray-400 ml-1">
                               {timeSince(convo.last_message.timestamp)}
+                            </span>
+                          ) : (
+                            <span className={`text-[10px] ml-1 ${other?.is_online ? "text-emerald-400" : "text-gray-500"}`}>
+                              {formatLastActive(other)}
                             </span>
                           )}
                         </div>
                         <p className="text-xs text-gray-400 truncate mt-1">
-                          {convo.last_message?.text || "Started a chat"}
+                          {convo.last_message?.text || formatLastActive(other) || "Started a chat"}
                         </p>
                       </div>
 
@@ -348,9 +508,17 @@ const Chat = () => {
                       >
                         @{activeConversation.other_user?.username}
                       </Link>
-                      <p className="text-xs text-emerald-400 flex items-center space-x-1">
-                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
-                        <span>Active Now</span>
+                      <p
+                        className={`text-xs flex items-center space-x-1.5 ${
+                          activeConversation.other_user?.is_online ? "text-emerald-400" : "text-gray-400"
+                        }`}
+                      >
+                        <span
+                          className={`w-2 h-2 rounded-full ${
+                            activeConversation.other_user?.is_online ? "bg-emerald-400" : "bg-gray-500"
+                          }`}
+                        />
+                        <span>{formatLastActive(activeConversation.other_user)}</span>
                       </p>
                     </div>
                   </div>
@@ -413,7 +581,7 @@ const Chat = () => {
                             <div
                               className={`px-4 py-2.5 rounded-2xl text-sm shadow-md ${
                                 isMe
-                                  ? "bg-gradient-to-r from-teal-500 to-emerald-600 text-white rounded-br-none"
+                                  ? "bg-gradient-to-r from-blue-500 via-purple-500 to-pink-500 text-white rounded-br-none"
                                   : "bg-slate-800 border border-slate-700/60 text-gray-100 rounded-bl-none"
                               }`}
                             >
@@ -430,15 +598,21 @@ const Chat = () => {
                                   />
                                 </a>
                               )}
-                              {msg.text && renderMessageText(msg.text, isMe)}
+                              {(msg.text || msg.shared_post) && renderMessageContent(msg, isMe)}
                             </div>
-                            <span
-                              className={`text-[10px] mt-1 px-1 ${
-                                isMe ? "text-teal-200/70" : "text-gray-400"
+                            <div
+                              className={`flex items-center space-x-1 text-[10px] mt-1 px-1 ${
+                                isMe ? "text-pink-200/75" : "text-gray-400"
                               }`}
                             >
-                              {timeSince(msg.timestamp)}
-                            </span>
+                              <span>{timeSince(msg.timestamp)}</span>
+                              {isMe && (
+                                <MessageTickStatus
+                                  isDelivered={Boolean(msg.is_delivered)}
+                                  isRead={Boolean(msg.is_read)}
+                                />
+                              )}
+                            </div>
                           </div>
                         </div>
                       );
