@@ -4,6 +4,51 @@ from django.contrib.auth.models import User
 from .models import Profile, Follow, Post, PostImage, Comment, Story
 from users.utils import normalize_phone_number
 
+MAX_MEDIA_DURATION = 35.0
+ALLOWED_AUDIO_EXTENSIONS = {".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac", ".webm", ".opus"}
+ALLOWED_VIDEO_EXTENSIONS = {".mp4", ".webm", ".mov", ".m4v", ".ogg"}
+MAX_AUDIO_SIZE_BYTES = 20 * 1024 * 1024  # 20 MB
+MAX_VIDEO_SIZE_BYTES = 50 * 1024 * 1024  # 50 MB
+
+
+def validate_audio_upload(file):
+    if not file:
+        return file
+    ext = os.path.splitext(file.name)[1].lower()
+    content_type = getattr(file, "content_type", "") or ""
+    if ext not in ALLOWED_AUDIO_EXTENSIONS and not content_type.startswith("audio/"):
+        raise serializers.ValidationError("Unsupported audio file format. Use MP3, WAV, M4A, AAC, OGG, or FLAC.")
+    if file.size > MAX_AUDIO_SIZE_BYTES:
+        raise serializers.ValidationError("Audio file must be smaller than 20 MB.")
+    return file
+
+
+def validate_video_upload(file):
+    if not file:
+        return file
+    ext = os.path.splitext(file.name)[1].lower()
+    content_type = getattr(file, "content_type", "") or ""
+    if ext not in ALLOWED_VIDEO_EXTENSIONS and not content_type.startswith("video/"):
+        raise serializers.ValidationError("Unsupported video format. Use MP4, WebM, MOV, or M4V.")
+    if file.size > MAX_VIDEO_SIZE_BYTES:
+        raise serializers.ValidationError("Video file must be smaller than 50 MB.")
+    return file
+
+
+def apply_audio_metadata(attrs, audio):
+    if audio:
+        duration = float(attrs.get("audio_duration") or MAX_MEDIA_DURATION)
+        attrs["audio_duration"] = max(1.0, min(MAX_MEDIA_DURATION, duration))
+        attrs["audio_start"] = max(0.0, float(attrs.get("audio_start") or 0.0))
+        if not (attrs.get("audio_name") or "").strip():
+            attrs["audio_name"] = os.path.splitext(audio.name)[0][:120]
+        else:
+            attrs["audio_name"] = attrs["audio_name"].strip()[:120]
+    else:
+        attrs["audio_name"] = ""
+        attrs["audio_start"] = 0.0
+        attrs["audio_duration"] = MAX_MEDIA_DURATION
+
 
 def make_absolute_url(request, path):
     if not path:
@@ -84,6 +129,8 @@ class PostSerializer(serializers.ModelSerializer):
     author_id = serializers.ReadOnlyField(source="author.id")
     author_profileimg = serializers.SerializerMethodField()
     image = serializers.SerializerMethodField()
+    video = serializers.SerializerMethodField()
+    audio = serializers.SerializerMethodField()
     likes_count = serializers.IntegerField(source="likes.count", read_only=True)
     is_liked = serializers.SerializerMethodField()
     images = PostImageSerializer(many=True, read_only=True)
@@ -98,6 +145,12 @@ class PostSerializer(serializers.ModelSerializer):
             "author_profileimg",
             "caption",
             "image",
+            "video",
+            "video_duration",
+            "audio",
+            "audio_name",
+            "audio_start",
+            "audio_duration",
             "images",
             "likes_count",
             "is_liked",
@@ -111,6 +164,12 @@ class PostSerializer(serializers.ModelSerializer):
             "author_id",
             "author_profileimg",
             "image",
+            "video",
+            "video_duration",
+            "audio",
+            "audio_name",
+            "audio_start",
+            "audio_duration",
             "likes_count",
             "is_liked",
             "images",
@@ -137,6 +196,18 @@ class PostSerializer(serializers.ModelSerializer):
             return make_absolute_url(request, obj.image.url)
         return None
 
+    def get_video(self, obj):
+        request = self.context.get("request")
+        if obj.video:
+            return make_absolute_url(request, obj.video.url)
+        return None
+
+    def get_audio(self, obj):
+        request = self.context.get("request")
+        if obj.audio:
+            return make_absolute_url(request, obj.audio.url)
+        return None
+
     def get_is_liked(self, obj):
         request = self.context.get("request")
         if request and request.user.is_authenticated:
@@ -145,10 +216,59 @@ class PostSerializer(serializers.ModelSerializer):
 
 
 class PostCreateSerializer(serializers.ModelSerializer):
+    caption = serializers.CharField(required=False, allow_blank=True, default="")
+    image = serializers.ImageField(required=False, allow_null=True)
+    video = serializers.FileField(required=False, allow_null=True)
+    video_duration = serializers.FloatField(required=False, default=0.0, min_value=0.0, max_value=35.0)
+    audio = serializers.FileField(required=False, allow_null=True)
+    audio_name = serializers.CharField(required=False, allow_blank=True, default="", max_length=120)
+    audio_start = serializers.FloatField(required=False, default=0.0, min_value=0.0)
+    audio_duration = serializers.FloatField(required=False, default=35.0, min_value=1.0, max_value=35.0)
+
     class Meta:
         model = Post
-        fields = ["id", "caption", "image"]
+        fields = [
+            "id",
+            "caption",
+            "image",
+            "video",
+            "video_duration",
+            "audio",
+            "audio_name",
+            "audio_start",
+            "audio_duration",
+        ]
         read_only_fields = ["id"]
+
+    def validate_audio(self, file):
+        return validate_audio_upload(file)
+
+    def validate_video(self, file):
+        return validate_video_upload(file)
+
+    def validate(self, attrs):
+        caption = (attrs.get("caption") or "").strip()
+        image = attrs.get("image")
+        video = attrs.get("video")
+        audio = attrs.get("audio")
+
+        if not caption and not image and not video and not self.instance:
+            raise serializers.ValidationError("Please provide a caption, image, or video (max 35s) for your post.")
+        if image and video:
+            raise serializers.ValidationError("Please upload either an image or a video, not both.")
+        if audio and not image:
+            raise serializers.ValidationError("Background music can only be attached to an image post.")
+
+        attrs["caption"] = caption
+        apply_audio_metadata(attrs, audio)
+        if video:
+            dur = float(attrs.get("video_duration") or 0.0)
+            if dur > MAX_MEDIA_DURATION:
+                raise serializers.ValidationError("Video duration cannot exceed 35 seconds.")
+            attrs["video_duration"] = max(0.0, min(MAX_MEDIA_DURATION, dur))
+        else:
+            attrs["video_duration"] = 0.0
+        return attrs
 
 
 class MyProfileSerializer(serializers.ModelSerializer):
@@ -370,10 +490,6 @@ class StorySerializer(serializers.ModelSerializer):
 
 
 class StoryCreateSerializer(serializers.ModelSerializer):
-    ALLOWED_AUDIO_EXTENSIONS = {".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac", ".webm", ".opus"}
-    MAX_AUDIO_DURATION = 35.0
-    MAX_AUDIO_SIZE_BYTES = 20 * 1024 * 1024  # 20 MB
-
     text = serializers.CharField(required=False, allow_blank=True, default="", max_length=200)
     image = serializers.ImageField(required=False, allow_null=True)
     audio = serializers.FileField(required=False, allow_null=True)
@@ -387,15 +503,7 @@ class StoryCreateSerializer(serializers.ModelSerializer):
         fields = ["image", "audio", "audio_name", "audio_start", "audio_duration", "text", "gradient_id"]
 
     def validate_audio(self, file):
-        if not file:
-            return file
-        ext = os.path.splitext(file.name)[1].lower()
-        content_type = getattr(file, "content_type", "") or ""
-        if ext not in self.ALLOWED_AUDIO_EXTENSIONS and not content_type.startswith("audio/"):
-            raise serializers.ValidationError("Unsupported audio file format. Use MP3, WAV, M4A, AAC, OGG, or FLAC.")
-        if file.size > self.MAX_AUDIO_SIZE_BYTES:
-            raise serializers.ValidationError("Audio file must be smaller than 20 MB.")
-        return file
+        return validate_audio_upload(file)
 
     def validate(self, attrs):
         image = attrs.get("image")
@@ -410,17 +518,5 @@ class StoryCreateSerializer(serializers.ModelSerializer):
         if not attrs.get("gradient_id"):
             attrs["gradient_id"] = "teal-emerald"
 
-        if audio:
-            duration = float(attrs.get("audio_duration") or self.MAX_AUDIO_DURATION)
-            attrs["audio_duration"] = max(1.0, min(self.MAX_AUDIO_DURATION, duration))
-            attrs["audio_start"] = max(0.0, float(attrs.get("audio_start") or 0.0))
-            if not (attrs.get("audio_name") or "").strip():
-                attrs["audio_name"] = os.path.splitext(audio.name)[0][:120]
-            else:
-                attrs["audio_name"] = attrs["audio_name"].strip()[:120]
-        else:
-            attrs["audio_name"] = ""
-            attrs["audio_start"] = 0.0
-            attrs["audio_duration"] = self.MAX_AUDIO_DURATION
-
+        apply_audio_metadata(attrs, audio)
         return attrs

@@ -130,3 +130,56 @@ class StoryAPITests(TestCase):
 
         # Clean up uploaded test files
         self.client_alice.delete(f"/api/accounts/stories/{data['id']}/")
+
+    def test_post_image_with_music_and_35s_video(self):
+        # 1. Image post with 35s music succeeds; >35s fails
+        img = make_test_image_file("post.png")
+        bad_audio = SimpleUploadedFile("long.mp3", b"ID3fake-mp3-bytes", content_type="audio/mpeg")
+        bad_res = self.client_alice.post(
+            "/api/accounts/posts/",
+            {"caption": "Music", "image": img, "audio": bad_audio, "audio_duration": 40},
+            format="multipart",
+        )
+        self.assertEqual(bad_res.status_code, 400)
+
+        img2 = make_test_image_file("post2.png")
+        good_audio = SimpleUploadedFile("clip.mp3", b"ID3fake-mp3-bytes", content_type="audio/mpeg")
+        ok_res = self.client_alice.post(
+            "/api/accounts/posts/",
+            {
+                "caption": "Photo with song",
+                "image": img2,
+                "audio": good_audio,
+                "audio_name": "Summer Song",
+                "audio_start": 12.0,
+                "audio_duration": 35.0,
+            },
+            format="multipart",
+        )
+        self.assertEqual(ok_res.status_code, 201)
+        post_data = ok_res.json()["data"]
+        self.assertIsNotNone(post_data["audio"])
+        self.assertEqual(post_data["audio_name"], "Summer Song")
+        self.assertEqual(post_data["audio_duration"], 35.0)
+        self.client_alice.delete(f"/api/accounts/posts/{post_data['id']}/")
+
+        # 2. Video post rejects >35s and accepts <=35s
+        bad_video = SimpleUploadedFile("long.mp4", b"\x00\x00\x00\x18ftypmp42", content_type="video/mp4")
+        bad_vid_res = self.client_alice.post(
+            "/api/accounts/posts/",
+            {"caption": "Too long vid", "video": bad_video, "video_duration": 42},
+            format="multipart",
+        )
+        self.assertEqual(bad_vid_res.status_code, 400)
+
+        good_video = SimpleUploadedFile("clip.mp4", b"\x00\x00\x00\x18ftypmp42", content_type="video/mp4")
+        ok_vid_res = self.client_alice.post(
+            "/api/accounts/posts/",
+            {"caption": "Short reel", "video": good_video, "video_duration": 30},
+            format="multipart",
+        )
+        self.assertEqual(ok_vid_res.status_code, 201)
+        vid_data = ok_vid_res.json()["data"]
+        self.assertIsNotNone(vid_data["video"])
+        self.assertEqual(vid_data["video_duration"], 30.0)
+        self.client_alice.delete(f"/api/accounts/posts/{vid_data['id']}/")

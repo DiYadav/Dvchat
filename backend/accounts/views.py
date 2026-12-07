@@ -630,7 +630,22 @@ class PostListCreateAPIView(APIView):
         )
         following_ids.append(request.user.id)
 
-        posts = Post.objects.filter(author_id__in=following_ids).distinct().order_by("-created_at")
+        include_public = request.query_params.get("include_public") in ("1", "true", "yes")
+        if include_public:
+            # Show followed/self posts first, followed by public posts from other users so user can keep scrolling
+            followed_posts = list(
+                Post.objects.filter(author_id__in=following_ids).distinct().order_by("-created_at")
+            )
+            public_posts = list(
+                Post.objects.filter(author__profile__is_private=False)
+                .exclude(author_id__in=following_ids)
+                .distinct()
+                .order_by("-created_at")[:30]
+            )
+            posts = followed_posts + public_posts
+        else:
+            posts = Post.objects.filter(author_id__in=following_ids).distinct().order_by("-created_at")
+
         serializer = PostSerializer(posts, many=True, context={"request": request})
         return Response({"status": "success", "data": serializer.data}, status=status.HTTP_200_OK)
 
@@ -693,6 +708,12 @@ class PostDetailAPIView(APIView):
         if post.author != request.user:
             return Response({"detail": "You can only delete your own posts."}, status=status.HTTP_403_FORBIDDEN)
 
+        if post.image:
+            post.image.delete(save=False)
+        if post.video:
+            post.video.delete(save=False)
+        if post.audio:
+            post.audio.delete(save=False)
         post.delete()
         return Response({"status": "success", "message": "Post deleted successfully."}, status=status.HTTP_200_OK)
 
@@ -957,16 +978,6 @@ class SharePostAPIView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        # Build the share message text
-        post_url = f"/profile/{post.author.username}?post={post.id}"
-        caption_preview = (post.caption[:80] + "...") if len(post.caption) > 80 else post.caption
-        share_text = f"📤 Shared a post by @{post.author.username}"
-        if caption_preview:
-            share_text += f'\n"{caption_preview}"'
-        if note:
-            share_text += f"\n💬 {note}"
-        share_text += f"\n🔗 [View Post]{post_url}"
-
         sent_to = []
         errors = []
 
@@ -986,11 +997,12 @@ class SharePostAPIView(APIView):
                     conversation = Conversation.objects.create()
                     conversation.participants.add(request.user, target_user)
 
-                # Send the message
+                # Send the message with exact post reference (optional note only in text)
                 Message.objects.create(
                     conversation=conversation,
                     sender=request.user,
-                    text=share_text,
+                    text=note,
+                    shared_post=post,
                 )
                 conversation.save()
 

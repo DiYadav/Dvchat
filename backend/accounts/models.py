@@ -15,9 +15,20 @@ class Profile(models.Model):
     is_face_login_enabled = models.BooleanField(default=False)
     is_private = models.BooleanField(default=False)
     phone_number = models.CharField(max_length=20, blank=True, null=True, unique=True)
+    last_active = models.DateTimeField(null=True, blank=True)
     
     def __str__(self):
         return self.user.username
+
+
+def touch_user_activity(user, offset_seconds=0):
+    """Updates the user's Profile.last_active timestamp cleanly without creating extra queries if authenticated."""
+    if not user or not getattr(user, "is_authenticated", False):
+        return
+    ts = timezone.now() + timedelta(seconds=offset_seconds)
+    updated = Profile.objects.filter(user=user).update(last_active=ts)
+    if not updated:
+        Profile.objects.get_or_create(user=user, defaults={"last_active": ts})
 
 
 class Follow(models.Model):
@@ -48,8 +59,14 @@ class Follow(models.Model):
 
 class Post(models.Model):
     author = models.ForeignKey(User, related_name='posts', on_delete=models.CASCADE)
-    caption = models.TextField()
+    caption = models.TextField(blank=True, default="")
     image = models.ImageField(upload_to='posts/images/', blank=True, null=True)
+    video = models.FileField(upload_to='posts/videos/', blank=True, null=True)
+    video_duration = models.FloatField(default=0.0)
+    audio = models.FileField(upload_to='posts/audio/', blank=True, null=True)
+    audio_name = models.CharField(max_length=120, blank=True, default="")
+    audio_start = models.FloatField(default=0.0)
+    audio_duration = models.FloatField(default=35.0)
     likes = models.ManyToManyField(User, related_name='liked_post', blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
