@@ -20,6 +20,14 @@ class Message(models.Model):
     sender = models.ForeignKey(User, related_name="sent_messages", on_delete=models.CASCADE)
     text = models.TextField(blank=True, default="")
     image = models.ImageField(upload_to="chat_images/", null=True, blank=True)
+    shared_post = models.ForeignKey(
+        "accounts.Post",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="shared_in_messages",
+    )
+    is_delivered = models.BooleanField(default=False)
     is_read = models.BooleanField(default=False)
     timestamp = models.DateTimeField(auto_now_add=True)
 

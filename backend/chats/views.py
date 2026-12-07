@@ -5,6 +5,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
 from django.contrib.auth.models import User
 from django.db.models import Max
+from accounts.models import touch_user_activity
 from .models import Conversation, Message
 from .serializers import ConversationSerializer, MessageSerializer
 
@@ -18,6 +19,13 @@ class ConversationListCreateAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
+        touch_user_activity(request.user)
+        # Opening conversations list means incoming messages have reached the user's app (delivered = double tick)
+        Message.objects.filter(
+            conversation__participants=request.user,
+            is_delivered=False,
+        ).exclude(sender=request.user).update(is_delivered=True)
+
         # Fetch conversations the current user participates in
         conversations = request.user.conversations.annotate(
             latest_msg_time=Max("messages__timestamp")
@@ -34,6 +42,7 @@ class StartChatAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request, user_id):
+        touch_user_activity(request.user)
         try:
             target_user = User.objects.get(id=user_id)
         except User.DoesNotExist:
@@ -62,18 +71,26 @@ class MessageListCreateAPIView(APIView):
     parser_classes = [MultiPartParser, FormParser, JSONParser]
 
     def get(self, request, conversation_id):
+        touch_user_activity(request.user)
         conversation = request.user.conversations.filter(id=conversation_id).first()
         if not conversation:
             return Response({"detail": "Conversation not found."}, status=status.HTTP_404_NOT_FOUND)
 
-        # Mark all unread messages from the other user as read
-        conversation.messages.exclude(sender=request.user).filter(is_read=False).update(is_read=True)
+        # Always mark incoming messages in this chat as delivered
+        conversation.messages.exclude(sender=request.user).filter(is_delivered=False).update(is_delivered=True)
+
+        # Mark incoming messages as read unless caller explicitly polls from a hidden tab (?mark_read=0)
+        if request.query_params.get("mark_read") != "0":
+            conversation.messages.exclude(sender=request.user).filter(is_read=False).update(
+                is_read=True, is_delivered=True
+            )
 
         messages = conversation.messages.all()
         serializer = MessageSerializer(messages, many=True, context={"request": request})
         return Response({"status": "success", "data": serializer.data}, status=status.HTTP_200_OK)
 
     def post(self, request, conversation_id):
+        touch_user_activity(request.user)
         conversation = request.user.conversations.filter(id=conversation_id).first()
         if not conversation:
             return Response({"detail": "Conversation not found."}, status=status.HTTP_404_NOT_FOUND)
@@ -113,6 +130,13 @@ class UnreadMessagesCountView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
+        touch_user_activity(request.user)
+        # User is online/polling DVChat -> incoming messages are delivered (double tick)
+        Message.objects.filter(
+            conversation__participants=request.user,
+            is_delivered=False,
+        ).exclude(sender=request.user).update(is_delivered=True)
+
         count = Message.objects.filter(
             conversation__participants=request.user,
             is_read=False,
